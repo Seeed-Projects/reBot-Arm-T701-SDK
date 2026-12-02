@@ -1,4 +1,7 @@
-"""Require an explicit channel/motor instead of a missing legacy motor_1.yaml."""
+"""Require an explicit channel/motor instead of a missing legacy motor_1.yaml.
+
+要求显式选择 CAN 通道和电机，取代旧版 motor_1.yaml 默认配置。
+"""
 from contextlib import contextmanager
 from pathlib import Path
 import argparse
@@ -7,10 +10,10 @@ import yaml
 
 @contextmanager
 def selected_motor_config():
-    parser=argparse.ArgumentParser(description='单电机示例：明确选择逻辑 CAN 口和电机 ID')
+    parser=argparse.ArgumentParser(description='单电机示例，需指定逻辑 CAN 口和电机 ID / Single-motor example. Specify the logical CAN port and motor ID.')
     parser.add_argument('--can-port',type=int,choices=range(1,8),required=True)
     parser.add_argument('--motor-id',type=int,choices=range(1,9),required=True)
-    parser.add_argument('--arm',choices=('left','right'),required=True,help='选择对应电机型号配置')
+    parser.add_argument('--arm',choices=('left','right'),required=True,help='选择对应电机型号配置 / Select the matching motor model configuration')
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[2]
     config=yaml.safe_load((root/f'T701-HT_robot_param/motor_param/7dof_T701-HT_params_{args.arm}.yaml').read_text())
@@ -28,7 +31,10 @@ def selected_motor_config():
 
 @contextmanager
 def managed_motor_motion():
-    """底层运动示例共用收尾；纯状态与标零示例不调用此入口。"""
+    """底层运动示例共用收尾；纯状态与标零示例不调用此入口。
+
+    Shared cleanup for low-level motion demos. State readout and zero calibration do not call it.
+    """
     import t701_ht_can_serial_adapter as htr
     from Lib.t701_ht import ShutdownSignals, raw_motor_home_and_finish
 
@@ -40,13 +46,13 @@ def managed_motor_motion():
             project = Path(__file__).resolve().parents[2]
             side = config["robot"].get("home_arm")
             if side not in ("left", "right"):
-                raise RuntimeError("底层示例未指定回零使用的机械臂配置")
+                raise RuntimeError("底层示例未指定回零使用的机械臂配置 / No arm configuration given for the low-level return-to-zero sequence")
             config["robot"]["home_parameters"] = yaml.safe_load((project / f"T701-HT_robot_param/T701-HT_{side}.yaml").read_text())["robot"]
             robot = htr.Robot(config_path)
             try:
                 yield robot
             except KeyboardInterrupt:
-                print("\n运动已中断，进入回零收尾。", flush=True)
+                print("\n运动已中断，进入回零收尾。 / Motion interrupted. Starting the return-to-zero sequence.", flush=True)
     finally:
         try:
             if robot is not None:

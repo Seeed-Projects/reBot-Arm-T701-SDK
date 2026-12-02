@@ -1,4 +1,7 @@
-"""T701-HT 有界速度级 QP 逆运动学。"""
+"""T701-HT 有界速度级 QP 逆运动学。
+
+Bounded velocity-level QP inverse kinematics for T701-HT.
+"""
 
 from dataclasses import dataclass
 
@@ -19,7 +22,10 @@ class QPIKResult:
 
 
 class PinocchioOSQPIK:
-    """求解一次带速度、加速度和位置边界的差分 IK。"""
+    """求解一次带速度、加速度和位置边界的差分 IK。
+
+    Solve one differential IK step with velocity, acceleration, and position bounds.
+    """
 
     def __init__(
         self,
@@ -59,12 +65,12 @@ class PinocchioOSQPIK:
                 posture_joint_weights, dtype=float
             )
             if self.posture_joint_weights.shape != (self.count,):
-                raise ValueError("QP IK 姿态关节权重维度错误")
+                raise ValueError("QP 逆解姿态关节权重维度错误。 / Invalid QP IK posture joint weight dimensions.")
             if (
                 not np.all(np.isfinite(self.posture_joint_weights))
                 or np.any(self.posture_joint_weights < 0.0)
             ):
-                raise ValueError("QP IK 姿态关节权重必须是有限非负数")
+                raise ValueError("QP 逆解姿态关节权重必须为有限非负数。 / QP IK posture joint weights must be finite and nonnegative.")
         self.max_linear_velocity = float(max_linear_velocity)
         self.max_angular_velocity = float(max_angular_velocity)
         self.joint_limit_margin = float(joint_limit_margin)
@@ -74,9 +80,9 @@ class PinocchioOSQPIK:
         self.singularity_threshold = float(singularity_threshold)
         self.singularity_damping = float(singularity_damping)
         if self.singularity_threshold < 0.0:
-            raise ValueError("QP IK 奇异值阈值不能为负数")
+            raise ValueError("QP 逆解奇异值阈值不能为负数。 / The QP IK singular-value threshold must be nonnegative.")
         if self.singularity_damping < 0.0:
-            raise ValueError("QP IK 奇异阻尼不能为负数")
+            raise ValueError("QP 逆解奇异阻尼不能为负数。 / QP IK singularity damping must be nonnegative.")
         self.last_min_singular_value = float("inf")
         self.last_adaptive_damping = 0.0
         self.previous_velocity = np.zeros(self.count, dtype=float)
@@ -88,7 +94,7 @@ class PinocchioOSQPIK:
         if getattr(robot, "velocity_limits", None) is not None:
             configured = np.asarray(robot.velocity_limits, dtype=float)
             if configured.shape != (self.count,):
-                raise ValueError("QP IK 关节速度限制维度错误")
+                raise ValueError("QP 逆解关节速度限制维度错误。 / Invalid QP IK joint velocity limit dimensions.")
             velocity_limit = np.minimum(velocity_limit, configured)
         self.velocity_limit = velocity_limit
 
@@ -98,7 +104,7 @@ class PinocchioOSQPIK:
         if getattr(robot, "acceleration_limits", None) is not None:
             configured = np.asarray(robot.acceleration_limits, dtype=float)
             if configured.shape != (self.count,):
-                raise ValueError("QP IK 关节加速度限制维度错误")
+                raise ValueError("QP 逆解关节加速度限制维度错误。 / Invalid QP IK joint acceleration limit dimensions.")
             acceleration_limit = np.minimum(acceleration_limit, configured)
         self.acceleration_limit = acceleration_limit
 
@@ -114,22 +120,25 @@ class PinocchioOSQPIK:
             if self.lower.shape != (self.count,) or self.upper.shape != (
                 self.count,
             ):
-                raise ValueError("QP IK 关节位置限制维度错误")
+                raise ValueError("QP 逆解关节位置限制维度错误。 / Invalid QP IK joint position limit dimensions.")
 
     def reset(self, velocity=None, posture_reference=None):
-        """清空跨周期速度；可同时更新 T701-HT 冗余姿态参考。"""
+        """清空跨周期速度；可同时更新 T701-HT 冗余姿态参考。
+
+        Reset the previous-step velocity and optionally update the redundant posture reference.
+        """
         if velocity is None:
             self.previous_velocity.fill(0.0)
         else:
             velocity = np.asarray(velocity, dtype=float)
             if velocity.shape != (self.count,):
-                raise ValueError("QP IK 速度维度错误")
+                raise ValueError("QP 逆解速度维度错误。 / Invalid QP IK velocity dimensions.")
             self.previous_velocity = velocity.copy()
 
         if posture_reference is not None:
             posture_reference = np.asarray(posture_reference, dtype=float)
             if posture_reference.shape != (self.count,):
-                raise ValueError("QP IK 姿态参考维度错误")
+                raise ValueError("QP 逆解姿态参考维度错误。 / Invalid QP IK posture reference dimensions.")
             self.posture_reference = posture_reference.copy()
 
     @staticmethod
@@ -157,7 +166,7 @@ class PinocchioOSQPIK:
         if self.lower is not None:
             safe_lower = self.lower + self.joint_limit_margin
             safe_upper = self.upper - self.joint_limit_margin
-            # J7 hardware zero is a valid boundary in the T701-HT model.
+            # J7 hardware zero is a valid boundary in the T701-HT model. / T701-HT 模型允许将 J7 的硬件零位作为关节边界。
             safe_lower = np.where(np.isclose(self.lower, 0.0), self.lower, safe_lower)
             safe_upper = np.where(np.isclose(self.upper, 0.0), self.upper, safe_upper)
             position_lower = (safe_lower - joint) / dt
@@ -182,7 +191,7 @@ class PinocchioOSQPIK:
                     self.velocity_limit * upper_scale,
                 )
 
-            # 位置安全边界与加速度边界冲突时，优先保证不会继续越限。
+            # 位置安全边界与加速度边界冲突时，优先保证不会继续越限。 / Prioritize the position safety limit when it conflicts with the acceleration bound.
             conflict = constrained_lower > constrained_upper
             for index in np.flatnonzero(conflict):
                 distance_lower = joint[index] - safe_lower[index]
@@ -194,18 +203,18 @@ class PinocchioOSQPIK:
             lower, upper = constrained_lower, constrained_upper
 
         if np.any(lower > upper):
-            raise RuntimeError("QP IK 关节约束不可行")
+            raise RuntimeError("QP 逆解关节约束不可行。 / Infeasible QP IK joint constraints.")
         return lower, upper
 
     def step(self, joint, target_transform, dt, feedforward_twist=None):
         joint = np.asarray(joint, dtype=float)
         target = np.asarray(target_transform, dtype=float)
         if joint.shape != (self.count,) or target.shape != (4, 4):
-            raise ValueError("QP IK 关节或目标位姿维度错误")
+            raise ValueError("QP 逆解关节或目标位姿维度错误。 / Invalid QP IK joint or target pose dimensions.")
         if not np.all(np.isfinite(joint)) or not np.all(np.isfinite(target)):
-            raise ValueError("QP IK 关节和目标位姿必须为有限值")
+            raise ValueError("QP 逆解关节和目标位姿必须为有限值。 / QP IK joint values and target poses must be finite.")
         if dt <= 0.0 or not np.isfinite(dt):
-            raise ValueError("QP IK dt 必须为有限正数")
+            raise ValueError("QP 逆解 dt 必须为有限正数。 / QP IK dt must be finite and positive.")
 
         if feedforward_twist is None:
             feedforward_twist = np.zeros(6, dtype=float)
@@ -214,19 +223,19 @@ class PinocchioOSQPIK:
                 feedforward_twist, dtype=float
             )
             if feedforward_twist.shape != (6,):
-                raise ValueError("QP IK 前馈速度必须为 6 维")
+                raise ValueError("QP 逆解前馈速度必须为 6 维。 / QP IK feedforward velocity must have six components.")
         if not np.all(np.isfinite(feedforward_twist)):
-            raise ValueError("QP IK 前馈速度必须为有限值")
+            raise ValueError("QP 逆解前馈速度必须为有限值。 / QP IK feedforward velocity must be finite.")
 
         fk = self.robot.forward_kinematics(joint)
         jacobian = self.robot.get_jacobian(joint)
         if fk is None or jacobian is None:
-            raise RuntimeError("无法计算 T701-HT QP IK 运动学")
+            raise RuntimeError("无法计算 T701-HT QP 逆解运动学。 / Cannot compute T701-HT QP IK kinematics.")
         current = np.asarray(fk["transform"], dtype=float)
         jacobian = np.asarray(jacobian, dtype=float)
         if jacobian.shape != (6, self.count):
             raise ValueError(
-                f"QP IK 雅可比应为 (6, {self.count})，实际为 {jacobian.shape}"
+                f"QP 逆解雅可比维度错误 / Invalid QP IK Jacobian shape: 期望 / expected (6, {self.count}), 实际 / got {jacobian.shape}"
             )
 
         position_error_vector = target[:3, 3] - current[:3, 3]
@@ -270,7 +279,7 @@ class PinocchioOSQPIK:
         self.last_adaptive_damping = float(
             np.max(adaptive_damping, initial=0.0)
         )
-        # 只沿退化的右奇异向量增加阻尼；其它可操作方向保持原响应。
+        # 只沿退化的右奇异向量增加阻尼；其它可操作方向保持原响应。 / Increase damping only along degenerate right singular vectors and preserve the other directions.
         adaptive_regularization = (
             right_singular_vectors.T
             @ np.diag(adaptive_damping)
@@ -285,6 +294,8 @@ class PinocchioOSQPIK:
 
         # T701-HT 是 7 自由度冗余臂。姿态任务只投影到主任务雅可比的
         # 零空间，避免为了收肘而牺牲末端位置和姿态跟踪。
+        # Project posture into the redundant arm's task nullspace so tucking the elbow
+        # does not compromise tool position or orientation tracking.
         if self.posture_reference is not None and self.posture_weight > 0.0:
             posture_velocity = self.posture_gain * (
                 self.posture_reference - joint
@@ -326,7 +337,7 @@ class PinocchioOSQPIK:
         solver.warm_start(x=self.previous_velocity)
         solution = solver.solve(raise_error=False)
         if solution.x is None or solution.info.status_val not in (1, 2):
-            raise RuntimeError(f"OSQP IK 失败: {solution.info.status}")
+            raise RuntimeError(f"OSQP 逆解失败 / OSQP IK failed: {solution.info.status}")
 
         velocity = np.clip(
             np.asarray(solution.x, dtype=float), lower, upper

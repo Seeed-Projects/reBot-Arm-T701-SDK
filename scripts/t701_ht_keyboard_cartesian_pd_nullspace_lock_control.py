@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂 SSH 键盘 DLS、零空间锁定与关节 PD 控制。"""
+"""左臂、右臂或双臂 SSH 键盘 DLS、零空间锁定与关节 PD 控制。
+
+SSH keyboard DLS, nullspace locking, and joint PD control for one or both arms.
+"""
 
 import os
 import time
@@ -86,7 +89,7 @@ def on_release(key):
     global running
     if key == keyboard.Key.esc:
         running = False
-        print("\n检测到 ESC，准备退出...")
+        print("\n检测到 ESC，准备退出 / ESC pressed. Exiting...")
         return False
 
 
@@ -105,7 +108,7 @@ def main():
         move_selected_joints(
             arm_states,
             safe_targets(arm_states),
-            "移动到 VR 初始姿态",
+            "移动到 VR 初始姿态 / Moving to the initial VR pose",
             control_mode="mit", kp=kp_pd, kd=kd_pd,
         )
         for state in arm_states:
@@ -116,7 +119,7 @@ def main():
             state["target_rotation"] = np.asarray(fk["rotation"], dtype=float)
             state["lock_posture"] = q.copy()
 
-        print("\nW/S:X A/D:Y Q/E:Z 1/2:Rx 3/4:Ry 5/6:Rz R:重锁 ESC:退出")
+        print("\nW/S:X A/D:Y Q/E:Z 1/2:Rx 3/4:Ry 5/6:Rz R:重锁/Re-lock ESC:退出/Exit")
         listener = keyboard.Listener(on_press=on_press, on_release=on_release)
         listener.start()
 
@@ -175,12 +178,12 @@ def main():
                     kd_pd,
                 )
                 summaries.append(
-                    f"{state['label']} ep={np.linalg.norm(position_error):.4f} "
-                    f"null={np.linalg.norm(state['lock_posture'] - q):.4f}"
+                    f"{state['label']} | 位置误差 / ep={np.linalg.norm(position_error):.4f} "
+                    f"零空间误差 / null={np.linalg.norm(state['lock_posture'] - q):.4f}"
                 )
 
             if relock_requested:
-                print("\n已重新锁定所选机械臂当前臂角")
+                print("\n已重新锁定所选机械臂当前臂角 / Re-locked the current arm angles for the selected arms")
                 relock_requested = False
             if target_changed:
                 target_changed = False
@@ -190,7 +193,7 @@ def main():
                 last_print = now
             time.sleep(0.01)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     finally:
         if listener is not None:
             listener.stop()

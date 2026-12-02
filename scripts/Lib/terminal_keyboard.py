@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""SSH 终端单键监听，提供 pynput.keyboard 的最小兼容接口。"""
+"""SSH 终端单键监听，提供 pynput.keyboard 的最小兼容接口。
+
+SSH single-key listener with a minimal pynput.keyboard-compatible interface.
+"""
 
 import os
 import select
@@ -30,7 +33,10 @@ class _Key:
 
 
 class _Listener:
-    """在 TTY 中读取按键，并在停止重复后合成松键事件。"""
+    """在 TTY 中读取按键，并在停止重复后合成松键事件。
+
+    Read TTY keystrokes and synthesize key releases when repeat input stops.
+    """
 
     def __init__(self, on_press=None, on_release=None, release_timeout=0.18):
         self.on_press = on_press
@@ -43,7 +49,7 @@ class _Listener:
         if self._thread is not None and self._thread.is_alive():
             return self
         if not sys.stdin.isatty():
-            raise RuntimeError("当前标准输入不是交互终端，无法读取键盘")
+            raise RuntimeError("标准输入不是交互终端，无法读取按键。 / Standard input is not an interactive terminal. Cannot read keystrokes.")
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._run,

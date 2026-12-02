@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂逆解位置速度控制。"""
+"""左臂、右臂或双臂逆解位置速度控制。
+
+IK position/velocity control for the left arm, right arm, or both arms.
+"""
 
 import os
 import time
@@ -26,29 +29,32 @@ IK_ROTATION_TOLERANCE_RAD = 1e-4
 
 
 def rotation_error_angle(target_rotation, actual_rotation):
-    """计算两个旋转矩阵之间的角度误差（rad）。"""
+    """计算两个旋转矩阵之间的角度误差（rad）。
+
+    Compute the angular error between rotation matrices in radians.
+    """
     rotation_delta = np.asarray(target_rotation).T @ np.asarray(actual_rotation)
     cosine = np.clip((np.trace(rotation_delta) - 1.0) / 2.0, -1.0, 1.0)
     return float(np.arccos(cosine))
 
 
 def select_arm():
-    print("\n请选择机械臂：")
-    print("  1. 左臂")
-    print("  2. 右臂")
-    print("  3. 双臂")
+    print("\n请选择机械臂 / Select an arm:")
+    print("  1. 左臂 / Left arm")
+    print("  2. 右臂 / Right arm")
+    print("  3. 双臂 / Both arms")
     while True:
-        choice = input("请输入 1/2/3: ").strip()
+        choice = input("请输入 / Enter 1/2/3: ").strip()
         if choice == "1":
-            return [("左臂", LEFT_CONFIG, LEFT_REFERENCE_JOINTS.copy())]
+            return [("左臂 / Left arm", LEFT_CONFIG, LEFT_REFERENCE_JOINTS.copy())]
         if choice == "2":
-            return [("右臂", RIGHT_CONFIG, -LEFT_REFERENCE_JOINTS)]
+            return [("右臂 / Right arm", RIGHT_CONFIG, -LEFT_REFERENCE_JOINTS)]
         if choice == "3":
             return [
-                ("左臂", LEFT_CONFIG, LEFT_REFERENCE_JOINTS.copy()),
-                ("右臂", RIGHT_CONFIG, -LEFT_REFERENCE_JOINTS),
+                ("左臂 / Left arm", LEFT_CONFIG, LEFT_REFERENCE_JOINTS.copy()),
+                ("右臂 / Right arm", RIGHT_CONFIG, -LEFT_REFERENCE_JOINTS),
             ]
-        print("输入无效，请输入 1、2 或 3。")
+        print("输入无效，请输入 1、2 或 3。 / Invalid input. Enter 1, 2, or 3.")
 
 
 def stop_robots(robots):
@@ -56,7 +62,7 @@ def stop_robots(robots):
         try:
             robot.set_stop()
         except Exception as error:
-            print(f"停止{label}时发生错误: {error}")
+            print(f"停止失败 / Stop failed [{label}]: {error}")
 
 
 @return_home_on_exit(control_mode="posvel")
@@ -76,7 +82,7 @@ def main():
                 tolerance=0.15,
                 timeout=None,
             )
-            print(f"{label}零位准备状态: {success}")
+            print(f"{label} | 零位准备状态 / Zero-position preparation status: {success}")
 
         solutions = {}
         for label, robot, reference_joints in robots:
@@ -85,13 +91,13 @@ def main():
             target_pose = robot.forward_kinematics(reference_joints)
             if target_pose is None:
                 solutions[label] = None
-                print(f"{label}目标位姿正解失败，跳过目标运动")
+                print(f"{label} | 目标位姿正解失败，跳过目标运动 / Target-pose FK failed. Skipping motion.")
                 continue
 
             target_position = target_pose["position"]
             target_rotation = target_pose["rotation"]
             print(
-                f"{label}目标TCP位置: "
+                f"{label} | 目标 TCP 位置 / Target TCP position: "
                 f"x={target_position[0]:.4f}, "
                 f"y={target_position[1]:.4f}, "
                 f"z={target_position[2]:.4f} m"
@@ -99,6 +105,8 @@ def main():
 
             # 目标位姿就是由 reference_joints 正解生成的，因此这组关节角
             # 是已知可达解。用它作为单初值可避免默认 8×1000 次随机搜索。
+            # The target comes from FK of reference_joints, a known reachable solution.
+            # Use it as the only seed to avoid the default 8×1000 randomized search.
             ik_start = time.monotonic()
             solution = robot.inverse_kinematics(
                 target_position,
@@ -111,15 +119,15 @@ def main():
             solutions[label] = solution
             if solution is None:
                 print(
-                    f"{label}逆解失败（耗时 {ik_elapsed:.4f}s），"
-                    "跳过目标运动"
+                    f"{label} | 逆解失败 / IK failed ({ik_elapsed:.4f} s)."
+                    "跳过目标运动 / Skipping motion."
                 )
                 continue
 
             solved_pose = robot.forward_kinematics(solution)
             if solved_pose is None:
                 solutions[label] = None
-                print(f"{label}逆解回验正解失败，跳过目标运动")
+                print(f"{label} | 逆解回验正解失败，跳过目标运动 / FK verification of the IK result failed. Skipping motion.")
                 continue
 
             position_error = float(
@@ -133,12 +141,12 @@ def main():
                 solved_pose["rotation"],
             )
             print(
-                f"{label}逆解完成: 耗时={ik_elapsed:.4f}s, "
-                f"位置误差={position_error:.6f}m, "
-                f"姿态误差={rotation_error:.6f}rad"
+                f"{label} | 逆解完成 / IK complete: 耗时 / time={ik_elapsed:.4f} s, "
+                f"位置误差 / position error={position_error:.6f} m, "
+                f"姿态误差 / orientation error={rotation_error:.6f} rad"
             )
             print(
-                f"{label}逆解关节角: "
+                f"{label} | 逆解关节角 / IK joint angles: "
                 f"{np.array2string(solution, precision=4, suppress_small=True)}"
             )
             if (
@@ -146,7 +154,7 @@ def main():
                 or rotation_error > IK_ROTATION_TOLERANCE_RAD
             ):
                 solutions[label] = None
-                print(f"{label}逆解回验超差，拒绝下发目标运动")
+                print(f"{label} | 逆解回验超差，拒绝下发目标运动 / IK verification exceeded tolerance. Motion command rejected.")
 
         for label, robot, _ in robots:
             solution = solutions[label]
@@ -157,7 +165,7 @@ def main():
                     max_tqu=robot.max_torque,
                     iswait=True,
                 )
-                print(f"{label}目标执行状态: {success}")
+                print(f"{label} | 目标执行状态 / Target motion status: {success}")
 
         time.sleep(3.0)
         for label, robot, _ in robots:
@@ -169,12 +177,12 @@ def main():
                 tolerance=0.15,
                 timeout=None,
             )
-            print(f"{label}回零状态: {success}")
+            print(f"{label} | 回零状态 / Return-to-zero status: {success}")
         time.sleep(2.0)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     except Exception as error:
-        print(f"\n错误: {error}")
+        print(f"\n错误 / Error: {error}")
 
 
 

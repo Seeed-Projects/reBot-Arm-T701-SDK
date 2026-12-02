@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂重力补偿，并输出正运动学结果。"""
+"""左臂、右臂或双臂重力补偿，并输出正运动学结果。
+
+Gravity compensation and FK readout for the left arm, right arm, or both arms.
+"""
 
 import os
 import time
@@ -19,19 +22,19 @@ RIGHT_CONFIG = os.path.normpath(
 
 
 def select_arm():
-    print("\n请选择机械臂：")
-    print("  1. 左臂")
-    print("  2. 右臂")
-    print("  3. 双臂")
+    print("\n请选择机械臂 / Select an arm:")
+    print("  1. 左臂 / Left arm")
+    print("  2. 右臂 / Right arm")
+    print("  3. 双臂 / Both arms")
     while True:
-        choice = input("请输入 1/2/3: ").strip()
+        choice = input("请输入 / Enter 1/2/3: ").strip()
         if choice == "1":
-            return [("左臂", LEFT_CONFIG)]
+            return [("左臂 / Left arm", LEFT_CONFIG)]
         if choice == "2":
-            return [("右臂", RIGHT_CONFIG)]
+            return [("右臂 / Right arm", RIGHT_CONFIG)]
         if choice == "3":
-            return [("左臂", LEFT_CONFIG), ("右臂", RIGHT_CONFIG)]
-        print("输入无效，请输入 1、2 或 3。")
+            return [("左臂 / Left arm", LEFT_CONFIG), ("右臂 / Right arm", RIGHT_CONFIG)]
+        print("输入无效，请输入 1、2 或 3。 / Invalid input. Enter 1, 2, or 3.")
 
 
 def rotation_matrix_to_euler(rotation):
@@ -65,22 +68,22 @@ def run_cycle(label, robot):
     fk = robot.forward_kinematics(current_angles)
 
     print("\n" + "=" * 80)
-    print(f"{label}重力补偿 + 正运动学")
+    print(f"{label} | 重力补偿 + 正运动学 / Gravity compensation + forward kinematics")
     print("=" * 80)
     angles_deg = np.degrees(current_angles)
-    print(f"关节角度 (度): {[f'{angle:7.2f}' for angle in angles_deg]}")
-    print(f"重力补偿力矩 (Nm): {[f'{value:7.2f}' for value in gravity_torque]}")
+    print(f"关节角度 / Joint angles (deg): {[f'{angle:7.2f}' for angle in angles_deg]}")
+    print(f"重力补偿力矩 / Gravity compensation torque (Nm): {[f'{value:7.2f}' for value in gravity_torque]}")
     if fk is not None:
         position = fk["position"]
         rotation = fk["rotation"]
         euler = rotation_matrix_to_euler(rotation)
         print(
-            f"末端位置 (m): x={position[0]:8.4f}, "
+            f"末端位置 / Tool position (m): x={position[0]:8.4f}, "
             f"y={position[1]:8.4f}, z={position[2]:8.4f}"
         )
-        print_matrix(rotation, "旋转矩阵 (R)")
+        print_matrix(rotation, "旋转矩阵 / Rotation matrix (R)")
         print(
-            f"欧拉角 (度): Roll={euler[0]:7.2f}, "
+            f"欧拉角 / Euler angles (deg): Roll={euler[0]:7.2f}, "
             f"Pitch={euler[1]:7.2f}, Yaw={euler[2]:7.2f}"
         )
 
@@ -90,7 +93,7 @@ def stop_robots(robots):
         try:
             robot.set_stop()
         except Exception as error:
-            print(f"停止{label}时发生错误: {error}")
+            print(f"停止失败 / Stop failed [{label}]: {error}")
 
 
 def main():
@@ -103,12 +106,12 @@ def main():
                 run_cycle(label, robot)
             time.sleep(0.002)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     except Exception as error:
-        print(f"\n错误: {error}")
+        print(f"\n错误 / Error: {error}")
     finally:
         stop_robots(robots)
-        print("\n所选机械臂电机已停止")
+        print("\n所选机械臂电机已停止 / Selected arm motors stopped")
 
 
 if __name__ == "__main__":
