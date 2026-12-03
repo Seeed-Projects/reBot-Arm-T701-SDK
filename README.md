@@ -28,6 +28,8 @@ Check the dependencies and URDF model. You can run this check with the arms disc
 python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT environment check passed')"
 ```
 
+The existing demos use [T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf). The separate [T701-HT-gripper.urdf](T701-HT_URDF/urdf/T701-HT-gripper.urdf) model has movable gripper fingers for visualization and offline modeling.
+
 ## 2. Check the connections
 
 1. Connect the power supply.
