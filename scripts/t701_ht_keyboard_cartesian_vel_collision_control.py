@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂 SSH 键盘速度控制与完整 URDF 精确碰撞检查。"""
+"""左臂、右臂或双臂 SSH 键盘速度控制与完整 URDF 精确碰撞检查。
+
+SSH keyboard velocity control with exact collision checking against the full URDF.
+"""
 
 import os
 import time
@@ -30,7 +33,10 @@ keys_pressed = set()
 
 
 class ExactSelectedArmsCollisionGuard:
-    """使用当前模型 collision 几何检查所选机械臂及双臂交叉碰撞。"""
+    """使用当前模型 collision 几何检查所选机械臂及双臂交叉碰撞。
+
+    Check selected-arm and inter-arm collisions using the current model's collision geometry.
+    """
 
     def __init__(self, states):
         self.states = states
@@ -58,8 +64,8 @@ class ExactSelectedArmsCollisionGuard:
         self.selected_labels = {state["label"] for state in states}
         self.active_pair_indices = self._active_pairs()
         print(
-            f"精确碰撞模型: {len(self.geometry_model.geometryObjects)} 个几何体, "
-            f"{len(self.active_pair_indices)} 对非相邻检测对"
+            f"精确碰撞模型 / Exact collision model: 几何体 / geometries={len(self.geometry_model.geometryObjects)}, "
+            f"非相邻检测对 / non-adjacent pairs={len(self.active_pair_indices)}"
         )
 
     @staticmethod
@@ -71,12 +77,12 @@ class ExactSelectedArmsCollisionGuard:
         for index, pair in enumerate(self.geometry_model.collisionPairs):
             first = self.geometry_model.geometryObjects[pair.first]
             second = self.geometry_model.geometryObjects[pair.second]
-            if "左臂" not in self.selected_labels and (
+            if "左臂 / Left arm" not in self.selected_labels and (
                 self._belongs_to_side(first.name, "l_")
                 or self._belongs_to_side(second.name, "l_")
             ):
                 continue
-            if "右臂" not in self.selected_labels and (
+            if "右臂 / Right arm" not in self.selected_labels and (
                 self._belongs_to_side(first.name, "r_")
                 or self._belongs_to_side(second.name, "r_")
             ):
@@ -187,7 +193,7 @@ def on_release(key):
     global running
     if key == keyboard.Key.esc:
         running = False
-        print("\n检测到 ESC，准备退出...")
+        print("\n检测到 ESC，准备退出 / ESC pressed. Exiting...")
         return False
     if hasattr(key, "char") and key.char:
         char = key.char.lower()
@@ -220,7 +226,7 @@ def main():
     kd = [10.0, 15.0, 15.0, 10.0, 5.0, 5.0, 5.0]
     try:
         states = create_arm_states(T701HT, SCRIPT_DIR)
-        move_selected_joints(states, safe_targets(states), "移动到 VR 初始姿态", control_mode="velocity")
+        move_selected_joints(states, safe_targets(states), "移动到 VR 初始姿态 / Moving to the initial VR pose", control_mode="velocity")
         guard = ExactSelectedArmsCollisionGuard(states)
         initial_positions = {
             state["label"]: np.asarray(
@@ -231,12 +237,12 @@ def main():
         }
         initial_collisions = guard.collisions(initial_positions)
         if initial_collisions:
-            raise RuntimeError(f"初始姿态存在碰撞: {initial_collisions[0]}")
+            raise RuntimeError(f"初始姿态存在碰撞 / Collision in the initial pose: {initial_collisions[0]}")
 
         for state in states:
             state["actual_twist"] = np.zeros(6)
-        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出")
-        print("提示：使用精确网格碰撞，但不包含夹爪几何和实测制动距离。")
+        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出/Exit")
+        print("精确网格碰撞检查未计入夹爪几何和实测制动距离。 / Exact mesh collision checks exclude gripper geometry and measured braking distances.")
         listener = keyboard.Listener(on_press=on_press, on_release=on_release)
         listener.start()
 
@@ -271,7 +277,7 @@ def main():
                 position = robot.forward_kinematics(q)["position"]
                 summaries.append(
                     f"{state['label']} pos={np.round(position, 3)} "
-                    f"v={np.linalg.norm(state['actual_twist'][:3]):.3f}"
+                    f"速度 / v={np.linalg.norm(state['actual_twist'][:3]):.3f}"
                 )
 
             blocked = guard.check_prediction(joint_velocities)
@@ -285,12 +291,12 @@ def main():
                 if blocked != last_block:
                     if blocked["kind"] == "collision":
                         print(
-                            f"\n预测碰撞，已停止: {blocked['pair'][0]} <-> "
+                            f"\n预测碰撞，已停止 / Stopped on predicted collision: {blocked['pair'][0]} <-> "
                             f"{blocked['pair'][1]} @ {blocked['time']:.3f}s"
                         )
                     else:
                         print(
-                            f"\n预测限位，已停止: {blocked['label']} "
+                            f"\n预测限位，已停止 / Stopped on predicted joint limit: {blocked['label']} "
                             f"J{blocked['joint']} @ {blocked['time']:.3f}s"
                         )
                 last_block = blocked
@@ -302,12 +308,12 @@ def main():
 
             now = time.monotonic()
             if now - last_print >= 0.2:
-                status = "阻止" if blocked else "安全"
+                status = "阻止/Blocked" if blocked else "安全/Safe"
                 print("\r" + " | ".join(summaries) + f" | {status}", end="")
                 last_print = now
             time.sleep(0.01)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     finally:
         if listener is not None:
             listener.stop()

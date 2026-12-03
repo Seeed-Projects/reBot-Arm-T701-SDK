@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂 SSH 键盘笛卡尔速度控制。"""
+"""左臂、右臂或双臂 SSH 键盘笛卡尔速度控制。
+
+SSH keyboard Cartesian velocity control for the left arm, right arm, or both arms.
+"""
 
 import os
 import time
@@ -56,7 +59,7 @@ def on_release(key):
     global running
     if key == keyboard.Key.esc:
         running = False
-        print("\n检测到 ESC，准备退出...")
+        print("\n检测到 ESC，准备退出 / ESC pressed. Exiting...")
         return False
     if hasattr(key, "char") and key.char:
         char = key.char.lower()
@@ -85,11 +88,11 @@ def main():
         states = create_arm_states(T701HT, SCRIPT_DIR)
         for state in states:
             if state["robot"].model is None:
-                raise RuntimeError(f"{state['label']}未加载 Pinocchio 模型")
+                raise RuntimeError(f"{state['label']} | 未加载 Pinocchio 模型 / Pinocchio model not loaded")
             state["actual_velocity"] = np.zeros(6)
 
-        move_selected_joints(states, safe_targets(states), "移动到 VR 初始姿态", control_mode="velocity")
-        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出")
+        move_selected_joints(states, safe_targets(states), "移动到 VR 初始姿态 / Moving to the initial VR pose", control_mode="velocity")
+        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出/Exit")
         listener = keyboard.Listener(on_press=on_press, on_release=on_release)
         listener.start()
 
@@ -128,7 +131,7 @@ def main():
                 position = robot.forward_kinematics(q)["position"]
                 summaries.append(
                     f"{state['label']} pos={np.round(position, 3)} "
-                    f"v={np.linalg.norm(state['actual_velocity'][:3]):.3f}"
+                    f"速度 / v={np.linalg.norm(state['actual_velocity'][:3]):.3f}"
                 )
 
             now = time.monotonic()
@@ -137,7 +140,7 @@ def main():
                 last_print = now
             time.sleep(control_period)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     finally:
         if listener is not None:
             listener.stop()

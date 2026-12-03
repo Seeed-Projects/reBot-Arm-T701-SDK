@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂正运动学测试。"""
+"""左臂、右臂或双臂正运动学测试。
+
+Forward kinematics test for the left arm, right arm, or both arms.
+"""
 
 import os
 import time
@@ -19,19 +22,19 @@ RIGHT_CONFIG = os.path.normpath(
 
 
 def select_arm():
-    print("\n请选择机械臂：")
-    print("  1. 左臂")
-    print("  2. 右臂")
-    print("  3. 双臂")
+    print("\n请选择机械臂 / Select an arm:")
+    print("  1. 左臂 / Left arm")
+    print("  2. 右臂 / Right arm")
+    print("  3. 双臂 / Both arms")
     while True:
-        choice = input("请输入 1/2/3: ").strip()
+        choice = input("请输入 / Enter 1/2/3: ").strip()
         if choice == "1":
-            return [("左臂", LEFT_CONFIG)]
+            return [("左臂 / Left arm", LEFT_CONFIG)]
         if choice == "2":
-            return [("右臂", RIGHT_CONFIG)]
+            return [("右臂 / Right arm", RIGHT_CONFIG)]
         if choice == "3":
-            return [("左臂", LEFT_CONFIG), ("右臂", RIGHT_CONFIG)]
-        print("输入无效，请输入 1、2 或 3。")
+            return [("左臂 / Left arm", LEFT_CONFIG), ("右臂 / Right arm", RIGHT_CONFIG)]
+        print("输入无效，请输入 1、2 或 3。 / Invalid input. Enter 1, 2, or 3.")
 
 
 def rotation_matrix_to_euler(rot):
@@ -49,7 +52,7 @@ def rotation_matrix_to_euler(rot):
 
 
 def print_fk(label, robot):
-    # 主动请求最新电机反馈，避免手动移动时仍显示缓存位置。
+    # 主动请求最新电机反馈，避免手动移动时仍显示缓存位置。 / Request fresh motor feedback so manual movement does not leave stale positions on screen.
     robot.send_get_motor_state_cmd()
     robot.motor_send_cmd()
     current_angles = robot.get_current_pos()
@@ -59,8 +62,8 @@ def print_fk(label, robot):
     euler = rotation_matrix_to_euler(fk["rotation"])
     pos = fk["position"]
     print(
-        f"{label}: pos=({pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}) m, "
-        f"rpy=({euler[0]:.2f}, {euler[1]:.2f}, {euler[2]:.2f}) deg"
+        f"{label} | 位置 / pos=({pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}) m, "
+        f"横滚/俯仰/偏航 / RPY=({euler[0]:.2f}, {euler[1]:.2f}, {euler[2]:.2f}) deg"
     )
 
 
@@ -69,7 +72,7 @@ def stop_robots(robots):
         try:
             robot.set_stop()
         except Exception as error:
-            print(f"停止{label}时发生错误: {error}")
+            print(f"停止失败 / Stop failed [{label}]: {error}")
 
 
 def main():
@@ -84,12 +87,12 @@ def main():
                 print_fk(label, robot)
             time.sleep(1.0)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     except Exception as error:
-        print(f"\n错误: {error}")
+        print(f"\n错误 / Error: {error}")
     finally:
         stop_robots(robots)
-        print("\n所选机械臂电机已停止")
+        print("\n所选机械臂电机已停止 / Selected arm motors stopped")
 
 
 if __name__ == "__main__":

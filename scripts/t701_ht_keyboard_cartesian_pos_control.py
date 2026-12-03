@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂 SSH 键盘笛卡尔增量位置控制。"""
+"""左臂、右臂或双臂 SSH 键盘笛卡尔增量位置控制。
+
+SSH keyboard Cartesian incremental position control for one or both arms.
+"""
 
 import os
 import time
@@ -83,7 +86,7 @@ def on_release(key):
     global running
     if key == keyboard.Key.esc:
         running = False
-        print("\n检测到 ESC，准备退出...")
+        print("\n检测到 ESC，准备退出 / ESC pressed. Exiting...")
         return False
 
 
@@ -101,7 +104,7 @@ def main():
         move_selected_joints(
             arm_states,
             safe_targets(arm_states),
-            "移动到 VR 初始姿态",
+            "移动到 VR 初始姿态 / Moving to the initial VR pose",
             control_mode="mit", kp=kp, kd=kd,
         )
         for state in arm_states:
@@ -114,7 +117,7 @@ def main():
             state["target_rotation"] = np.asarray(fk["rotation"], dtype=float)
             state["last_valid_joint"] = joint
 
-        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出")
+        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出/Exit")
         listener = keyboard.Listener(on_press=on_press, on_release=on_release)
         listener.start()
         last_print = time.monotonic() - 1.0
@@ -129,7 +132,7 @@ def main():
                         multi_init=False,
                     )
                     if solution is None:
-                        print(f"\n{state['label']}逆运动学无解，保持上一目标")
+                        print(f"\n{state['label']} | 逆运动学无解，保持上一目标 / No IK solution. Holding the previous target.")
                         continue
                     gravity = np.asarray(robot.get_Gravity(solution), dtype=float)
                     robot.pos_vel_tqe_kp_kd(
@@ -148,14 +151,14 @@ def main():
                 for state in arm_states:
                     current = state["robot"].forward_kinematics()["position"]
                     summaries.append(
-                        f"{state['label']} target={np.round(state['target_position'], 3)} "
-                        f"actual={np.round(current, 3)}"
+                        f"{state['label']} | 目标 / target={np.round(state['target_position'], 3)} "
+                        f"实测 / actual={np.round(current, 3)}"
                     )
                 print("\r" + " | ".join(summaries), end="")
                 last_print = now
             time.sleep(0.01)
     except KeyboardInterrupt:
-        print("\n程序被中断")
+        print("\n程序被中断 / Program interrupted")
     finally:
         if listener is not None:
             listener.stop()
