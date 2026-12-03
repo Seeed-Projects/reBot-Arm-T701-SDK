@@ -28,6 +28,8 @@ python -I -m pip install -r requirements.txt
 python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT 环境检查通过')"
 ```
 
+现有示例使用 [T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf)。独立的 [T701-HT-gripper.urdf](T701-HT_URDF/urdf/T701-HT-gripper.urdf) 包含可动夹指，可用于可视化和离线建模。
+
 ## 2. 检查连接
 
 1. 接上电源。
