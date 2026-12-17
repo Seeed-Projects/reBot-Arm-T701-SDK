@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(parent_dir, "scripts"))
 try:
     import t701_ht_can_serial_adapter as htr
 except ModuleNotFoundError as exc:
-    raise SystemExit("单电机示例尚未迁移至 V2 / Single-motor demo requires legacy/pre-v2.") from exc
+    raise SystemExit("单电机示例尚未迁移至 T701-HT SDK 0.0.2 / Single-motor demo requires legacy/pre-v2.") from exc
 from t701_ht_example_config import managed_motor_motion
 
 

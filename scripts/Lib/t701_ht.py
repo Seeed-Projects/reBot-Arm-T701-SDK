@@ -11,16 +11,16 @@ from scipy.interpolate import CubicSpline
 try:
     from hightorque_robot import Robot, __version__ as driver_version
     if driver_version != "6.1.1":
-        raise ImportError(f"T701-HT V2 requires hightorque_robot 6.1.1, got {driver_version}")
+        raise ImportError(f"T701-HT SDK requires hightorque_robot 6.1.1, got {driver_version}")
 except ImportError as exc:
-    raise ImportError("请安装 V2 驱动 / Run python -m pip install --no-index "
+    raise ImportError("请安装 hightorque_robot 6.1.1 / Run python -m pip install --no-index "
                       "--find-links=motor_whl hightorque_robot==6.1.1") from exc
 
 #######################
 # T701-HT 机械臂控制类
 #######################
 class T701HT(Robot):
-    """T701-HT V2. Public joint vectors use motor coordinates, including IK results."""
+    """T701-HT. Public joint vectors use motor coordinates, including IK results."""
     #######################
     # 初始化相关
     #######################
@@ -55,7 +55,7 @@ class T701HT(Robot):
 
         self.gripper_installed = self.config['robot']['gripper_installed']
         if self.gripper_installed is not True:
-            raise ValueError("T701-HT V2 requires the seven-axis model with gripper")
+            raise ValueError("T701-HT SDK requires the seven-axis model with gripper")
 
 
         # 先从 URDF 确定关节链和数量，再校验参数并连接电机。

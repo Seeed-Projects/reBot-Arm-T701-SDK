@@ -1,4 +1,4 @@
-# T701-HT SDK V2
+# T701-HT SDK 0.0.2
 
 [简体中文](README_CN.md)
 

@@ -21,4 +21,4 @@ osqp>=1.0.0           # VR 控制的有界速度级 QP 逆运动学
 
 websockets==14.2       # Quest WebSocket -> UDP relay; same version as the verified environment
 
-pynput>=1.7,<2         # V2 keyboard controls (desktop session)
+pynput>=1.7,<2         # Keyboard controls (desktop session)

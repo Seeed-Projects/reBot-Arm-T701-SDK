@@ -1,6 +1,6 @@
 # T701-HT 单电机 MIT 控制
 
-> 此页仅适用于旧版 legacy/pre-v2。单电机示例尚未适配 V6，请勿在 V2 环境下运行。
+> 此页仅适用于旧版 legacy/pre-v2。单电机示例尚未适配 V6，请勿在 T701-HT SDK 0.0.2 环境下运行。
 
 [English](README_Motor_MIT.md)
 

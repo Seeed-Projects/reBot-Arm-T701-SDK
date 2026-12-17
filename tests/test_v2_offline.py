@@ -1,4 +1,4 @@
-"""Offline T701 V2 regression tests. No Robot constructor or USB device is used."""
+"""Offline T701-HT SDK regression tests. No Robot constructor or USB device is used."""
 import importlib
 import os
 from pathlib import Path
@@ -54,7 +54,7 @@ def offline(side):
     return arm
 
 
-class V2(unittest.TestCase):
+class T701HTOffline(unittest.TestCase):
     def test_imports(self):
         self.assertEqual(driver.__version__, '6.1.1')
         entries = list((ROOT / 'scripts').glob('t701_ht_*.py'))
