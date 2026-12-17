@@ -8,7 +8,10 @@ import sys
 parent_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(parent_dir)
 sys.path.insert(0, os.path.join(parent_dir, "scripts"))
-import t701_ht_can_serial_adapter as htr
+try:
+    import t701_ht_can_serial_adapter as htr
+except ModuleNotFoundError as exc:
+    raise SystemExit("单电机示例尚未迁移至 V2 / Single-motor demo requires legacy/pre-v2.") from exc
 from t701_ht_example_config import managed_motor_motion
 
 

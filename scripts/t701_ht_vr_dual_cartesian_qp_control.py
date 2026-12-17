@@ -9,17 +9,8 @@ T701-HT 双臂 Quest 手柄笛卡尔空间 QP 控制程序
     4. 使用速度级 QP 逆运动学进行笛卡尔空间控制
     5. 使用 MIT 模式 + 重力/摩擦前馈进行关节控制
     6. 支持双臂夹爪独立开合控制
-
-T701-HT dual-arm Cartesian QP control with Quest controllers:
-    1. Receive data from both Quest controllers over UDP.
-    2. Map the left controller to the left arm and the right controller to the right arm.
-    3. Track the controller pose while its Squeeze input is held.
-    4. Solve Cartesian motion with velocity-level QP IK.
-    5. Use MIT joint control with gravity and friction feedforward.
-    6. Control the two grippers independently.
 """
 
-import os
 import socket
 import struct
 import threading
@@ -28,11 +19,22 @@ import time
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
-from Lib import T701HT
-from Lib.t701_ht import register_arm, return_home_on_exit
-from Lib.keyboard_arm_utils import move_selected_joints
-from Lib.t701_ht import vr_initial_pose
+from Lib.ArmManager import ArmManager
 from Lib.qp_ik import PinocchioOSQPIK
+
+NO_FEEDBACK = 999.0
+
+def gravity_torque(arm, q=None):
+    q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
+    if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
+        raise RuntimeError("关节位置反馈无效")
+    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    limits = np.asarray(arm.max_torque, dtype=float)
+    if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
+            or not ((limits > 0) & np.isfinite(limits)).all()):
+        raise RuntimeError("重力补偿力矩或限幅无效")
+    return np.clip(tau, -limits, limits)
+
 
 
 PORT = 5005
@@ -51,7 +53,6 @@ CONTROL_PERIOD = 1.0 / CONTROL_FREQUENCY
 HAND_PACKET_TIMEOUT = 0.25
 HAND_VELOCITY_TIMEOUT = 0.06
 MIT_VELOCITY_FEEDFORWARD_SCALE = 1.0
-# VR 快速动作专用限制；慢速指令不会触碰这些上限。 / Limits for fast VR motions. Slower commands stay below them.
 VR_JOINT_VELOCITY_LIMIT = np.array(
     [2.0, 2.0, 2.0, 2.0, 2.4, 2.4, 2.4], dtype=float
 )
@@ -60,22 +61,22 @@ VR_JOINT_ACCELERATION_LIMIT = np.array(
 )
 VR_MAX_LINEAR_VELOCITY = 1.4
 VR_MAX_ANGULAR_VELOCITY = 3.5
-# J4 是肘关节。左右臂在 J4=0 附近都会进入伸直奇异位形，既容易
-# 来回抖动，也可能在重新屈肘时切换到相反的肘分支。
-# J4 is the elbow joint. Near J4=0 either arm can hit a straight-arm singularity,
-# causing jitter or an elbow branch switch when bending again.
+# J4 伸直奇异位形的安全余量（rad）
 ELBOW_SINGULARITY_MARGIN = 0.05
-# 仅在肘接近伸直边界时限制不可达目标积压；正常运动不截断。 / Limit unreachable target buildup near elbow extension while allowing ordinary motion.
 ELBOW_ANTIWINDUP_THRESHOLD = 0.12
 ELBOW_POSITION_BACKLOG_LIMIT = 0.04
-# 正常状态下只用于状态报警，不截断手柄的完整位移和姿态映射。 / Use this for alerts during normal operation and preserve the full controller pose mapping.
 VR_POSITION_LAG_WARNING = 0.08
 VR_ROTATION_LAG_WARNING = np.deg2rad(20.0)
+SAFE_POSITION_TOLERANCE = 0.1
+SAFE_FEEDBACK_REFRESH_CYCLES = 3
+SAFE_POSITION_TIMEOUT = 20.0
+SAFE_POSITION_REPORT_PERIOD = 1.0
+SAFE_POSITION_CONTROL_PERIOD = 0.02
+SAFE_ELBOW_BEND = 1.87
+SAFE_POSITION_SPEED = np.array(
+    [0.3, 0.3, 0.3, 0.3, 0.4, 0.4, 0.4], dtype=float
+)
 
-
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-LEFT_CONFIG = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "T701-HT_robot_param", "T701-HT_left.yaml"))
-RIGHT_CONFIG = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "T701-HT_robot_param", "T701-HT_right.yaml"))
 
 
 def mirror_left_to_right(left_values):
@@ -88,7 +89,6 @@ def fmt_hand(name, vals, received_at):
         "seq": int(vals[0]),
         "hand_id": int(vals[1]),
         "pose_valid": int(vals[2]),
-        # 位姿差分前不能舍入，否则会形成明显的速度台阶和跟手延迟。 / Keep full precision before pose differencing to avoid velocity steps and tracking lag.
         "pos": tuple(float(x) for x in vals[3:6]),
         "rot": tuple(float(x) for x in vals[6:10]),
         "thumbstick": tuple(round(x, 4) for x in vals[10:12]),
@@ -154,41 +154,129 @@ def quaternion_to_rotation_matrix(q):
 def udp_receiver_thread(sock):
     global left_hand_data, right_hand_data, running
 
-    print(f"UDP 接收器已启动，监听端口 / UDP receiver listening on port: {PORT}")
-
-    try:
-        while running:
-            try:
-                data, _ = sock.recvfrom(4096)
-                if len(data) != SIZE:
-                    continue
-                vals = struct.unpack(FMT, data)
-                left = vals[:20]
-                right = vals[20:]
-                received_at = time.perf_counter()
-                with data_lock:
-                    left_hand_data = fmt_hand("LEFT", left, received_at)
-                    right_hand_data = fmt_hand("RIGHT", right, received_at)
-            except socket.timeout:
+    while running:
+        try:
+            data, _ = sock.recvfrom(4096)
+            if len(data) != SIZE:
                 continue
-            except Exception as exc:
-                print(f"UDP 接收错误 / UDP receive error: {exc}")
-                running = False
-    finally:
-        sock.close()
+            vals = struct.unpack(FMT, data)
+            if not np.isfinite(vals).all():
+                continue
+            left = vals[:20]
+            right = vals[20:]
+            received_at = time.perf_counter()
+            with data_lock:
+                left_hand_data = fmt_hand("LEFT", left, received_at)
+                right_hand_data = fmt_hand("RIGHT", right, received_at)
+        except socket.timeout:
+            continue
+        except Exception as exc:
+            if running:
+                print(f"UDP 接收错误: {exc}")
 
 
-def move_to_safe_position(robot, safe_joint_pos):
-    """以原 MIT 模式平滑进入对应侧 VR 初始姿态。
 
-    Move the corresponding arm smoothly into the initial VR pose in MIT mode.
-    """
-    move_selected_joints(
-        [{"label": "机械臂 / Arm", "robot": robot}],
-        {"机械臂 / Arm": np.asarray(safe_joint_pos, dtype=float)},
-        "移动到 VR 初始姿态 / Moving to the initial VR pose", control_mode="mit",
+def read_fresh_joint_feedback(robot, refresh_cycles=SAFE_FEEDBACK_REFRESH_CYCLES):
+    """主动刷新并读取关节反馈。"""
+    for _ in range(refresh_cycles):
+        robot.send_get_motor_state_cmd()
+        time.sleep(0.01)
+
+    return (
+        np.asarray(robot.get_current_pos(), dtype=float),
+        np.asarray(robot.get_current_vel(), dtype=float),
+        np.asarray(robot.get_current_torque(), dtype=float),
     )
-    return True
+
+
+def print_safe_position_feedback(label, phase, robot, target, refresh=True):
+    """打印安全位姿过程中的新鲜反馈，并返回分关节绝对误差。"""
+    if refresh:
+        position, velocity, torque = read_fresh_joint_feedback(robot)
+    else:
+        position = np.asarray(robot.get_current_pos(), dtype=float)
+        velocity = np.asarray(robot.get_current_vel(), dtype=float)
+        torque = np.asarray(robot.get_current_torque(), dtype=float)
+    target = np.asarray(target, dtype=float)
+    if target.shape != (robot.motor_count,):
+        raise ValueError(
+            f"{label}安全位姿应为 {robot.motor_count} 维，"
+            f"实际为 {target.shape}"
+        )
+    error = np.abs(target - position)
+
+    print(f"\n[{label}] {phase}")
+    print("  joint    target     actual      error        vel     torque")
+    for index in range(robot.motor_count):
+        print(
+            f"  J{index + 1:<2d}  "
+            f"{target[index]:9.4f}  "
+            f"{position[index]:9.4f}  "
+            f"{error[index]:9.4f}  "
+            f"{velocity[index]:9.4f}  "
+            f"{torque[index]:9.4f}"
+        )
+
+    worst_index = int(np.argmax(error))
+    print(
+        f"  最大误差: J{worst_index + 1}={error[worst_index]:.4f} rad "
+        f"(容差 {SAFE_POSITION_TOLERANCE:.4f} rad)"
+    )
+    return error
+
+
+def move_to_safe_position(label, robot, safe_joint_pos):
+    print("\n" + "=" * 60)
+    print(f"{label}正在移动到安全位置...")
+    print("=" * 60)
+
+    safe_joint_pos = np.asarray(safe_joint_pos, dtype=float)
+    if safe_joint_pos.shape != (robot.motor_count,):
+        raise ValueError(
+            f"{label}安全位姿应为 {robot.motor_count} 维，"
+            f"实际为 {safe_joint_pos.shape}"
+        )
+
+    print_safe_position_feedback(label, "启动前反馈", robot, safe_joint_pos)
+
+    deadline = time.monotonic() + SAFE_POSITION_TIMEOUT
+    next_report = time.monotonic() + SAFE_POSITION_REPORT_PERIOD
+    report_index = 1
+    success = False
+    while time.monotonic() < deadline:
+        command_accepted = robot.Joint_Pos_Vel(
+            safe_joint_pos.tolist(),
+            SAFE_POSITION_SPEED.tolist(),
+            iswait=False,
+        )
+        if not command_accepted:
+            print(f"✗ {label}安全位姿指令被拒绝")
+            return False
+
+        time.sleep(SAFE_POSITION_CONTROL_PERIOD)
+        now = time.monotonic()
+
+        if now >= next_report:
+            error = print_safe_position_feedback(
+                label,
+                f"目标跟随 {report_index}",
+                robot,
+                safe_joint_pos,
+                refresh=True,
+            )
+            report_index += 1
+            next_report = now + SAFE_POSITION_REPORT_PERIOD
+
+            if np.all(error <= SAFE_POSITION_TOLERANCE):
+                success = True
+                break
+
+    if success:
+        print("✓ 已到达安全位置")
+    else:
+        print("✗ 移动到安全位置失败")
+    time.sleep(0.5)
+    return success
 
 
 def sync_targets_to_current_state(arm_state):
@@ -208,17 +296,12 @@ def sync_targets_to_current_state(arm_state):
             current_joint_pos, dtype=float
         ).copy()
         arm_state["qp_joint_vel"].fill(0.0)
-        arm_state["qp_solver"].reset(
-            posture_reference=arm_state["qp_joint_pos"]
-        )
+        arm_state["qp_solver"].reset()
     return current_joint_pos
 
 
 def limit_target_to_follow_window(arm_state, current_joint_pos):
-    """测量跟随误差，并在伸直边界清除不可达位置目标的积压。
-
-    Measure tracking error and clear unreachable target buildup at elbow extension.
-    """
+    """测量跟随误差，并在伸直边界清除不可达位置目标的积压。"""
     current_fk = arm_state["robot"].forward_kinematics(current_joint_pos)
     current_position = np.asarray(current_fk["position"], dtype=float)
     current_rotation = np.asarray(current_fk["rotation"], dtype=float)
@@ -235,10 +318,6 @@ def limit_target_to_follow_window(arm_state, current_joint_pos):
         and raw_position_error > ELBOW_POSITION_BACKLOG_LIMIT
     )
     if reach_limited:
-        # 只清除肘伸直后继续向不可达区域累积的目标。保留目标方向，
-        # 手柄一旦向下或向内运动，机械臂无需先走完旧的积压距离。
-        # Clear only target buildup beyond elbow extension and keep the direction.
-        # A downward or inward controller motion then takes effect immediately.
         arm_state["target_position"] = (
             current_position
             + position_delta
@@ -260,21 +339,18 @@ def limit_target_to_follow_window(arm_state, current_joint_pos):
 
 
 def hold_arm_at_encoder_position(arm_state):
-    """数据中断或松开控制时立即停止上一条速度命令。
-
-    Stop the previous velocity command immediately when data is lost or control is released.
-    """
+    """数据中断或松开控制时立即停止上一条速度命令。"""
     robot = arm_state["robot"]
     current_position = sync_targets_to_current_state(arm_state)
     current_velocity = robot.get_current_vel()
-    gravity_torque = robot.get_Gravity(current_position)
+    gravity = gravity_torque(robot, current_position)
     friction_torque = robot.get_friction_compensation(
         current_velocity,
         arm_state["Fc"],
         arm_state["Fv"],
         arm_state["vel_threshold"],
     )
-    hold_torque = gravity_torque + friction_torque
+    hold_torque = gravity + friction_torque
     torque_limit = np.asarray(robot.max_torque, dtype=float)
     hold_torque = np.clip(hold_torque, -torque_limit, torque_limit)
     robot.gripper_control_MIT(
@@ -299,7 +375,7 @@ def execute_smooth_joint_reset(
     target_joint_pos,
     duration=2.0,
     control_dt=0.01,
-    label="复位 / Reset",
+    label="复位",
 ):
     global running
 
@@ -314,7 +390,7 @@ def execute_smooth_joint_reset(
     gripper_kp = arm_state["gripper_kp"]
     gripper_kd = arm_state["gripper_kd"]
 
-    print(f"\n{arm_state['label']} | 正在执行 / Executing [{label}]: {np.round(target_joint_pos, 3)}")
+    print(f"\n正在执行{arm_state['label']}{label}: {np.round(target_joint_pos, 3)}")
     start_joint_pos = sync_targets_to_current_state(arm_state)
     target_joint_pos = np.asarray(target_joint_pos, dtype=np.float64)
     tau_limit = np.asarray(robot.max_torque, dtype=np.float64)
@@ -330,9 +406,9 @@ def execute_smooth_joint_reset(
         )
 
         current_joint_vel = robot.get_current_vel()
-        gravity_torque = robot.get_Gravity(q_des)
+        gravity = gravity_torque(robot)
         friction_torque = robot.get_friction_compensation(current_joint_vel, Fc, Fv, vel_threshold)
-        feedforward_torque = np.clip(gravity_torque + friction_torque, -tau_limit, tau_limit)
+        feedforward_torque = np.clip(gravity + friction_torque, -tau_limit, tau_limit)
 
         robot.pos_vel_tqe_kp_kd(
             pos=q_des.tolist(),
@@ -362,32 +438,13 @@ def build_arm_state(label, robot, safe_joint_pos):
         ),
         max_linear_velocity=VR_MAX_LINEAR_VELOCITY,
         max_angular_velocity=VR_MAX_ANGULAR_VELOCITY,
-        # 原版 7 轴 IK 每周期从当前关节角开始，天然偏向连续的近邻解。
-        # QP 用软姿态项实现同样效果。J2 负责肩部外展/内收，J3 主要
-        # 改变上臂扭转和肘朝向，因此提高这两轴的权重；它们仍会在
-        # 末端位姿确实需要时参与运动，不是硬锁关节。
-        # The original 7-axis IK seeds each step with the current joint angles.
-        # QP uses a soft posture term to stay near that solution. Weight J2 (shoulder
-        # abduction/adduction) and J3 (upper-arm twist and elbow orientation) more
-        # heavily while allowing both to move when the tool pose requires it.
-        posture_weight=1.2e-1,
-        posture_gain=1.0,
-        posture_joint_weights=[1.0, 10.0, 16.0, 1.0, 0.5, 0.5, 0.5],
-        # 接近伸直时逐渐增大阻尼，抑制奇异方向上的速度来回翻转。 / Increase damping near elbow extension to suppress velocity reversals along singular directions.
-        singularity_threshold=0.12,
-        singularity_damping=8.0e-2,
     )
-    # T701-HT 每臂是完整 7 自由度；全部关节都参与 QP，位置边界和
-    # 临近边界减速仍由求解器负责。
-    # All seven joints per arm participate in QP. The solver handles joint bounds
-    # and slows motion near the limits.
     qp_solver.velocity_limit = VR_JOINT_VELOCITY_LIMIT.copy()
     qp_solver.acceleration_limit = VR_JOINT_ACCELERATION_LIMIT.copy()
 
-    # 用安全初始姿态中 J4 的符号确定本臂的屈肘分支，并给 0 位留出
-    # 安全带。它是 QP 的硬位置约束，不会被末端任务或零空间项越过。
-    # Use the sign of J4 in the safe initial pose to select the elbow branch.
-    # A hard QP position bound leaves clearance from zero for all tasks.
+    # J4 屈肘方向约束
+    qp_solver.lower = qp_solver.lower.copy()
+    qp_solver.upper = qp_solver.upper.copy()
     elbow_sign = float(np.sign(safe_joint_pos[3]))
     if elbow_sign < 0.0:
         qp_solver.upper[3] = min(
@@ -398,9 +455,9 @@ def build_arm_state(label, robot, safe_joint_pos):
             qp_solver.lower[3], ELBOW_SINGULARITY_MARGIN
         )
     else:
-        raise ValueError(f"{label} | 安全姿态的 J4 不能为 0 / J4 must be nonzero in the safe pose")
+        raise ValueError(f"{label}安全姿态的 J4 不能为 0")
 
-    qp_solver.reset(posture_reference=current_joint_pos)
+    qp_solver.reset()
     return {
         "label": label,
         "robot": robot,
@@ -457,9 +514,10 @@ def process_arm_control(
         hand_info = None
 
     if hand_info is None:
+        robot.send_get_motor_state_cmd()
         arm_state["current_hand_pos_robot"] = None
         if arm_state["control_activated"]:
-            print(f"\n{arm_state['label']} | 控制已停止，未收到手柄数据 / Control stopped: no controller data")
+            print(f"\n{arm_state['label']}控制已停止 - 未收到手柄数据")
             hold_arm_at_encoder_position(arm_state)
         arm_state["control_activated"] = False
         arm_state["last_hand_pos"] = None
@@ -473,7 +531,7 @@ def process_arm_control(
     if is_hand_data_all_zero(hand_info):
         arm_state["current_hand_pos_robot"] = None
         if arm_state["control_activated"]:
-            print(f"\n{arm_state['label']} | 控制已停止，未检测到手柄 / Control stopped: controller not detected")
+            print(f"\n{arm_state['label']}控制已停止 - 手柄未检测到")
             hold_arm_at_encoder_position(arm_state)
         arm_state["control_activated"] = False
         arm_state["last_hand_pos"] = None
@@ -494,7 +552,7 @@ def process_arm_control(
     if not is_hand_data_valid(hand_info):
         arm_state["current_hand_pos_robot"] = None
         if arm_state["control_activated"]:
-            print(f"\n{arm_state['label']} | 控制已停止，手柄姿态无效 / Control stopped: invalid controller pose")
+            print(f"\n{arm_state['label']}控制已停止 - 手柄姿态无效")
             hold_arm_at_encoder_position(arm_state)
         arm_state["control_activated"] = False
         arm_state["last_hand_pos"] = None
@@ -541,13 +599,13 @@ def process_arm_control(
     arm_state["last_gripper_pos"] = gripper_target_pos
 
     if primary_pressed and not arm_state["last_primary_pressed"]:
-        print(f"\n{arm_state['label']} | 检测到 A 键，开始复位到初始关节角 / A button pressed. Resetting to the initial joint angles.")
+        print(f"\n检测到{arm_state['label']} A 键按下，开始复位到初始关节角")
         execute_smooth_joint_reset(
             arm_state=arm_state,
             target_joint_pos=arm_state["initial_joint_pos"],
             duration=reset_move_duration,
             control_dt=CONTROL_PERIOD,
-            label="A 键复位 / A-button reset",
+            label="A键复位",
         )
         arm_state["last_primary_pressed"] = primary_pressed
         time.sleep(0.05)
@@ -555,7 +613,6 @@ def process_arm_control(
 
     if squeeze_value > squeeze_threshold:
         if not arm_state["control_activated"]:
-            # 激活瞬间以编码器和手柄当前位姿为共同零点，避免重新按下时跳变。 / On activation, anchor the mapping to the current encoder and controller poses to avoid jumps.
             sync_targets_to_current_state(arm_state)
             arm_state["last_hand_pos"] = hand_pos_robot.copy()
             arm_state["last_hand_rot"] = hand_rot_robot.copy()
@@ -563,10 +620,9 @@ def process_arm_control(
             arm_state["last_hand_sample_time"] = hand_info["received_at"]
             arm_state["hand_twist"].fill(0.0)
             arm_state["control_activated"] = True
-            print(f"\n{arm_state['label']} | 控制已激活 / Control active")
-            print(f"  Squeeze 值 / Squeeze value: {squeeze_value:.2f}")
+            print(f"\n{arm_state['label']}控制已激活")
+            print(f"  Squeeze 值: {squeeze_value:.2f}")
 
-        # 同一个 UDP 包在多个控制周期中只能累计一次；速度使用真实包间隔。 / Accumulate each UDP packet once and compute velocity from the actual packet interval.
         if hand_info["seq"] != arm_state["last_hand_sequence"]:
             sample_dt = (
                 hand_info["received_at"]
@@ -605,7 +661,7 @@ def process_arm_control(
             arm_state["hand_twist"].fill(0.0)
     else:
         if arm_state["control_activated"]:
-            print(f"\n{arm_state['label']} | 控制已停止，同步编码器并保持当前位置 / Control stopped. Synchronizing with the encoders and holding the current position.")
+            print(f"\n{arm_state['label']}控制已停止 - 同步编码器并保持当前位置")
             hold_arm_at_encoder_position(arm_state)
         arm_state["control_activated"] = False
         arm_state["last_hand_pos"] = None
@@ -634,7 +690,7 @@ def process_arm_control(
     except (RuntimeError, ValueError) as exc:
         now = time.perf_counter()
         if now - arm_state["qp_last_failure_print"] >= 1.0:
-            print(f"\n{arm_state['label']} | QP 逆解失败，保持上一目标 / QP IK failed. Holding the previous target: {exc}")
+            print(f"\n{arm_state['label']} QP逆解失败，保持上一目标: {exc}")
             arm_state["qp_last_failure_print"] = now
         arm_state["qp_solver"].reset()
         arm_state["qp_joint_vel"].fill(0.0)
@@ -642,7 +698,7 @@ def process_arm_control(
     joint_pos = qp_result.joint_position if qp_result is not None else None
 
     if joint_pos is not None:
-        gravity_torque = robot.get_Gravity(joint_pos)
+        gravity = gravity_torque(robot, actual_joint_position)
         current_joint_vel = robot.get_current_vel()
         arm_state["actual_joint_vel"] = np.asarray(
             current_joint_vel, dtype=float
@@ -653,7 +709,7 @@ def process_arm_control(
             arm_state["Fv"],
             arm_state["vel_threshold"],
         )
-        feedforward_torque = gravity_torque + friction_torque
+        feedforward_torque = gravity + friction_torque
         tau_limit = np.asarray(robot.max_torque, dtype=float)
         feedforward_torque = np.clip(feedforward_torque, -tau_limit, tau_limit)
         target_vel = (
@@ -670,88 +726,81 @@ def process_arm_control(
             arm_state["qp_joint_pos"] = qp_result.joint_position.copy()
             arm_state["qp_joint_vel"] = qp_result.joint_velocity.copy()
     else:
-        # QP 失败时也要把已缓存的夹爪命令发送出去。 / Send the cached gripper command even if QP fails.
-        robot.motor_send_cmd()
+        robot.send()
 
     arm_state["last_primary_pressed"] = primary_pressed
 
 
-@return_home_on_exit(control_mode="mit")
 def main():
     global running
 
     print("==" * 60)
-    print("T701-HT 双臂 Quest 手柄笛卡尔空间控制 / T701-HT dual-arm Cartesian control with Quest controllers")
-    print("控制模式 / Control mode: 速度级 QP 逆解 / Velocity-level QP IK + MIT (PD + 重力和摩擦前馈 / gravity and friction feedforward)")
+    print("T701-HT 双臂 Quest 手柄笛卡尔空间控制")
+    print("控制模式: 速度级QP逆解 + MIT模式(PD控制 + 重力/摩擦前馈)")
     print("=" * 60)
 
-    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        udp_sock.bind(("0.0.0.0", PORT))
-        udp_sock.settimeout(0.2)
-    except OSError as exc:
-        udp_sock.close()
-        running = False
-        print(f"无法监听 UDP / Cannot listen on UDP port {PORT}: {exc}")
-        print("请停止串流界面的 Verify 或其他占用该端口的程序，然后重新启动。 / Stop Verify in the streaming interface or any other receiver using the port, then restart.")
-        return
-
-    udp_thread = threading.Thread(
-        target=udp_receiver_thread, args=(udp_sock,), daemon=True,
-    )
-    udp_thread.start()
-
-    print("\n等待 Quest 手柄连接 / Waiting for Quest controllers...")
-    connection_timeout = 10
-    start_time = time.monotonic()
-    while left_hand_data is None and right_hand_data is None:
-        if not running or not udp_thread.is_alive():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", PORT))
+        sock.settimeout(0.2)
+        udp_thread = threading.Thread(target=udp_receiver_thread, args=(sock,), daemon=True)
+        udp_thread.start()
+        try:
+            print("等待 Quest 手柄连接 / Waiting for Quest controllers...")
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                with data_lock:
+                    hands = (left_hand_data, right_hand_data)
+                if all(is_hand_data_valid(h) and time.perf_counter() - h["received_at"] < HAND_PACKET_TIMEOUT
+                       for h in hands):
+                    break
+                time.sleep(0.05)
+            else:
+                raise TimeoutError("未收到有效双手柄数据 / Missing Quest data")
+            with ArmManager("both") as mgr:
+                run_control(mgr)
+        finally:
             running = False
-            print("UDP 接收器已停止，程序退出，机械臂未初始化。 / UDP receiver stopped. Exiting before arm initialization.")
-            return
-        if time.monotonic() - start_time > connection_timeout:
-            running = False
-            udp_thread.join(timeout=0.5)
-            print("10 秒内未收到 Quest 数据，程序退出，机械臂未初始化。 / No Quest data within 10 seconds. Exiting before arm initialization.")
-            print("请检查网页的 Start XR Stream、UDP 目标地址和端口。 / Check Start XR Stream on the web page, the UDP destination address, and the port.")
-            return
-        time.sleep(0.1)
-    print("已连接到 Quest 手柄 / Quest controllers connected")
+            udp_thread.join(timeout=1)
 
-    print("\n初始化 T701-HT 双臂 / Initializing both T701-HT arms...")
-    left_robot = register_arm(T701HT(LEFT_CONFIG), "左臂 / Left arm")
-    right_robot = register_arm(T701HT(RIGHT_CONFIG), "右臂 / Right arm")
+
+def run_control(mgr):
+    global running
+    left_robot = mgr["left"]
+    right_robot = mgr["right"]
 
     if left_robot.model is None or right_robot.model is None:
-        print("未找到 Pinocchio 模型，无法计算逆运动学 / Pinocchio model missing. IK is unavailable.")
+        print("错误：未找到 Pinocchio 模型，无法计算逆运动学")
         running = False
         return
 
-    left_safe = vr_initial_pose().tolist()
+    left_safe = [0.3, 0.0, 0.0, -SAFE_ELBOW_BEND, 0.0, 0.0, 0.0]
     right_safe = mirror_left_to_right(left_safe)
 
-    if not move_to_safe_position(left_robot, left_safe):
+    if not move_to_safe_position("左臂", left_robot, left_safe):
         running = False
         return
-    if not move_to_safe_position(right_robot, right_safe):
+    if not move_to_safe_position("右臂", right_robot, right_safe):
         running = False
         return
 
-    left_arm = build_arm_state("左臂 / Left arm", left_robot, left_safe)
-    right_arm = build_arm_state("右臂 / Right arm", right_robot, right_safe)
+    read_fresh_joint_feedback(left_robot)
+    read_fresh_joint_feedback(right_robot)
+    left_arm = build_arm_state("左臂", left_robot, left_safe)
+    right_arm = build_arm_state("右臂", right_robot, right_safe)
 
-    print("\n控制说明 / Controls:")
-    print("  左手柄 Squeeze 控制左臂 / Left Squeeze controls the left arm")
-    print("  右手柄 Squeeze 控制右臂 / Right Squeeze controls the right arm")
-    print("  Trigger 控制同侧夹爪 / Trigger controls the corresponding gripper")
-    print("  A 键复位同侧机械臂 / A button resets the corresponding arm")
-    print("  Ctrl+C: 退出程序 / Exit")
-    print("\n开始控制，请小心操作！ / Control started. Operate with care!\n")
+    print("\n控制说明：")
+    print("  左手柄 Squeeze: 控制左臂")
+    print("  右手柄 Squeeze: 控制右臂")
+    print("  对应 Trigger: 控制对应夹爪")
+    print("  对应 A 键: 复位对应机械臂")
+    print("  Ctrl+C: 退出程序")
+    print("\n开始控制，请小心操作！\n")
 
     control_rate = CONTROL_PERIOD
     squeeze_threshold = 0.5
     print_count = 0
     reset_move_duration = 2.0
+    next_feedback = 0.0
     previous_loop_start = None
     next_loop_deadline = time.perf_counter()
     loop_period_window = []
@@ -759,6 +808,11 @@ def main():
     try:
         while running:
             loop_start = time.perf_counter()
+            # Idle hand packets can update only the gripper. Poll all joints too.
+            if loop_start >= next_feedback:
+                left_robot.send_get_motor_state_cmd()
+                right_robot.send_get_motor_state_cmd()
+                next_feedback = loop_start + 0.1
             if previous_loop_start is None:
                 qp_dt = control_rate
             else:
@@ -799,8 +853,8 @@ def main():
 
             print_count += 1
             if print_count % 20 == 0:
-                left_status = "激活/Active" if left_arm["control_activated"] else "停止/Stopped"
-                right_status = "激活/Active" if right_arm["control_activated"] else "停止/Stopped"
+                left_status = "激活" if left_arm["control_activated"] else "停止"
+                right_status = "激活" if right_arm["control_activated"] else "停止"
                 left_pos = left_fk["position"]
                 right_pos = right_fk["position"]
                 left_packet_age = (
@@ -830,19 +884,19 @@ def main():
                     if loop_period_window else 0.0
                 )
                 print(
-                    f"\r左臂/Left:{left_status} 目标/Target[{left_arm['target_position'][0]:.3f}, {left_arm['target_position'][1]:.3f}, {left_arm['target_position'][2]:.3f}] "
-                    f"当前/Current[{left_pos[0]:.3f}, {left_pos[1]:.3f}, {left_pos[2]:.3f}] "
-                    f"误差/Error:{left_arm['follow_position_error']:.3f}"
+                    f"\r左臂:{left_status} 目标[{left_arm['target_position'][0]:.3f}, {left_arm['target_position'][1]:.3f}, {left_arm['target_position'][2]:.3f}] "
+                    f"当前[{left_pos[0]:.3f}, {left_pos[1]:.3f}, {left_pos[2]:.3f}] "
+                    f"误差:{left_arm['follow_position_error']:.3f}"
                     f"{'限' if left_arm['reach_antiwindup_active'] else ('*' if left_arm['target_window_limited'] else '')} "
-                    f"包龄/Age:{left_packet_age:.0f}ms "
-                    f"肘/Elbow:{left_elbow_deg:+.1f}° "
+                    f"包:{left_packet_age:.0f}ms "
+                    f"肘:{left_elbow_deg:+.1f}° "
                     f"qdot:{left_qdot:.2f}/{left_actual_qdot:.2f} | "
-                    f"右臂/Right:{right_status} 目标/Target[{right_arm['target_position'][0]:.3f}, {right_arm['target_position'][1]:.3f}, {right_arm['target_position'][2]:.3f}] "
-                    f"当前/Current[{right_pos[0]:.3f}, {right_pos[1]:.3f}, {right_pos[2]:.3f}] "
-                    f"误差/Error:{right_arm['follow_position_error']:.3f}"
+                    f"右臂:{right_status} 目标[{right_arm['target_position'][0]:.3f}, {right_arm['target_position'][1]:.3f}, {right_arm['target_position'][2]:.3f}] "
+                    f"当前[{right_pos[0]:.3f}, {right_pos[1]:.3f}, {right_pos[2]:.3f}] "
+                    f"误差:{right_arm['follow_position_error']:.3f}"
                     f"{'限' if right_arm['reach_antiwindup_active'] else ('*' if right_arm['target_window_limited'] else '')} "
-                    f"包龄/Age:{right_packet_age:.0f}ms "
-                    f"肘/Elbow:{right_elbow_deg:+.1f}° "
+                    f"包:{right_packet_age:.0f}ms "
+                    f"肘:{right_elbow_deg:+.1f}° "
                     f"qdot:{right_qdot:.2f}/{right_actual_qdot:.2f} "
                     f"| {actual_frequency:.1f} Hz",
                     end="",
@@ -856,16 +910,46 @@ def main():
                 next_loop_deadline = time.perf_counter()
 
     except KeyboardInterrupt:
-        print("\n\n程序被中断 / Program interrupted")
-    finally:
         running = False
+        print("\n\n程序被中断")
+    if not running:
+        print("\n\n安全停止双臂机械臂...")
+        for arm_state in (left_arm, right_arm):
+            robot = arm_state["robot"]
+            current_pos = robot.get_current_pos()
+            current_vel = robot.get_current_vel()
+            gravity = gravity_torque(robot, current_pos)
+            friction_torque = robot.get_friction_compensation(
+                current_vel,
+                arm_state["Fc"],
+                arm_state["Fv"],
+                arm_state["vel_threshold"],
+            )
+            hold_torque = gravity + friction_torque
+            tau_limit = np.asarray(robot.max_torque, dtype=float)
+            hold_torque = np.clip(hold_torque, -tau_limit, tau_limit)
+            robot.pos_vel_tqe_kp_kd(
+                pos=current_pos.tolist(),
+                vel=[0.0] * robot.motor_count,
+                tqe=hold_torque.tolist(),
+                kp=arm_state["kp"],
+                kd=arm_state["kd"],
+            )
+
+        time.sleep(0.5)
+
+        execute_smooth_joint_reset(left_arm, [0.0] * left_robot.motor_count, duration=2.5, label="退出回零")
+        execute_smooth_joint_reset(right_arm, [0.0] * right_robot.motor_count, duration=2.5, label="退出回零")
+        running = False
+        print("程序结束")
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        print(f"\n错误 / Error: {e}")
+        print(f"\n错误: {e}")
         import traceback
 
         traceback.print_exc()
+        raise SystemExit(1)

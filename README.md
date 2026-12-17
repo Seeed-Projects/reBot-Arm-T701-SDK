@@ -1,6 +1,8 @@
-# T701-HT SDK
+# T701-HT SDK V2
 
 [简体中文](README_CN.md)
+
+**Hardware requirements**　Communication board firmware ≥ 6.0.0 and USB ID `CAF1:FFFF`. Installing the Python driver does not flash firmware. This batch includes 14 scripts. The single-motor MIT example remains on [legacy/pre-v2](https://github.com/Seeed-Projects/reBot-Arm-T701-SDK/tree/legacy/pre-v2).
 
 Ubuntu 22.04 (x86_64) and Python 3.10. Run the commands below from the SDK root.
 
@@ -18,17 +20,17 @@ Follow the prompts to initialize Conda, then open a new terminal and return to t
 ```bash
 conda create -n t701-ht python=3.10 pip
 conda activate t701-ht
-python -I -m pip install ./motor_whl/hightorque_robot-1.2.0-cp310-cp310-linux_x86_64.whl
+python -I -m pip install --no-index --find-links=motor_whl hightorque_robot==6.1.1
 python -I -m pip install -r requirements.txt
 ```
 
 Check the dependencies and URDF model. You can run this check with the arms disconnected.
 
 ```bash
-python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT environment check passed')"
+python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; assert hightorque_robot.__version__ == '6.1.1'; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT environment check passed')"
 ```
 
-The existing demos use [T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf). The separate [T701-HT-gripper.urdf](T701-HT_URDF/urdf/T701-HT-gripper.urdf) model has movable gripper fingers for visualization and offline modeling.
+[T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf) includes 14 arm joints and four sliding finger joints. Run `python -I tests/test_v2_offline.py` for offline checks.
 
 ## 2. Check the connections
 
@@ -41,14 +43,7 @@ The existing demos use [T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf). The separ
 
    ![Mainboard USB-C connection](images/type-c-mainboard.jpg)
 
-The left arm uses CAN1 and the right arm uses CAN2. Set `board_serial` in the serial binding configuration to the communication board's USB serial number. At startup, the SDK uses the board's USB identity to locate the current serial port. [serial_binding.yaml](T701-HT_robot_param/serial_binding.yaml)
-
-Check the mapping without opening the serial ports. Pass only the corresponding YAML file to check one arm.
-
-```bash
-ls -l /dev/serial/by-id/
-python scripts/t701_ht_can_serial_adapter.py T701-HT_robot_param/T701-HT_left.yaml T701-HT_robot_param/T701-HT_right.yaml
-```
+Connect the left arm to CAN1 and the right arm to CAN2. V6 selects ports by USB enumeration order without a saved board serial number. Connect one board for the initial check and verify both sides with the state reader below.
 
 If Ubuntu reports a serial port permission error, check that your user has read and write access to the device through the `dialout` group.
 
@@ -80,7 +75,7 @@ cd scripts
 
 ### Gravity compensation
 
-The demo applies `0.8 × G(q)` as MIT torque feedforward to make the arm easier to move by hand. The joint `Kp` and `Kd` gains and the gripper torque are zero. Support the arm when starting and stopping the demo.
+The demo applies `G(q)` as MIT torque feedforward to make the arm easier to move by hand. The joint `Kp` and `Kd` gains and the gripper torque are zero. Support the arm when starting and stopping the demo.
 
 ```bash
 python t701_ht_gravity_compensation.py

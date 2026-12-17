@@ -1,6 +1,8 @@
-# T701-HT SDK
+# T701-HT SDK V2
 
 [English](README.md)
+
+**硬件要求**　通信板固件 ≥ 6.0.0，USB 标识为 `CAF1:FFFF`。安装 Python 驱动不会更新固件。旧版见 [legacy/pre-v2](https://github.com/Seeed-Projects/reBot-Arm-T701-SDK/tree/legacy/pre-v2)。本批提供 14 个脚本，单电机 MIT 示例尚未迁移。
 
 Ubuntu 22.04（x86_64），Python 3.10。以下命令在项目根目录运行。
 
@@ -18,17 +20,17 @@ bash Miniforge3-$(uname)-$(uname -m).sh
 ```bash
 conda create -n t701-ht python=3.10 pip
 conda activate t701-ht
-python -I -m pip install ./motor_whl/hightorque_robot-1.2.0-cp310-cp310-linux_x86_64.whl
+python -I -m pip install --no-index --find-links=motor_whl hightorque_robot==6.1.1
 python -I -m pip install -r requirements.txt
 ```
 
 验证依赖和 URDF 模型（无需连接机械臂）。
 
 ```bash
-python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT 环境检查通过')"
+python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; assert hightorque_robot.__version__ == '6.1.1'; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT 环境检查通过')"
 ```
 
-现有示例使用 [T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf)。独立的 [T701-HT-gripper.urdf](T701-HT_URDF/urdf/T701-HT-gripper.urdf) 包含可动夹指，可用于可视化和离线建模。
+[T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf) 包含双臂 14 个旋转关节及 4 个移动夹指关节。离线验证可运行 `python -I tests/test_v2_offline.py`。
 
 ## 2. 检查连接
 
@@ -41,14 +43,7 @@ python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; pino
 
    ![主板 Type-C 接线图](images/type-c-mainboard.jpg)
 
-左臂接 CAN1，右臂接 CAN2。将 [serial_binding.yaml](T701-HT_robot_param/serial_binding.yaml) 里的 `board_serial` 填为通信板的 USB 序列号。SDK 启动时按 USB 身份查找当前串口。
-
-以下命令只检查映射，不打开串口。检查单臂时只传对应的 YAML 文件。
-
-```bash
-ls -l /dev/serial/by-id/
-python scripts/t701_ht_can_serial_adapter.py T701-HT_robot_param/T701-HT_left.yaml T701-HT_robot_param/T701-HT_right.yaml
-```
+左臂接 CAN1，右臂接 CAN2。V6 按 USB 枚举顺序选择端口，不绑定旧版板卡序列号。首次检查只连接一块通信板，通过下方读状态示例确认左右臂和电机反馈。
 
 在 Ubuntu 上，若提示串口权限不足，请检查当前用户是否通过 `dialout` 组获得该设备的读写权限。
 
@@ -80,7 +75,7 @@ cd scripts
 
 ### 重力补偿
 
-示例以 MIT 力矩前馈施加 `0.8 × G(q)`，减轻手动移动机械臂时的负担。关节 `Kp`、`Kd` 和夹爪力矩均为零。启动和退出时托住机械臂。
+示例以 MIT 力矩前馈施加 `G(q)`，减轻手动移动机械臂时的负担。关节 `Kp`、`Kd` 和夹爪力矩均为零。启动和退出时托住机械臂。
 
 ```bash
 python t701_ht_gravity_compensation.py

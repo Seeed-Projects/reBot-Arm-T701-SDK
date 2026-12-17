@@ -1,118 +1,113 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂重力补偿，并输出正运动学结果。
+"""双臂重力补偿 + 正运动学输出。1=左臂 2=右臂 3=双臂
 
-Gravity compensation and FK readout for the left arm, right arm, or both arms.
+补偿类脚本：不移动到目标位置，直接从当前姿态开始补偿。
 """
 
-import os
+import sys
 import time
 
 import numpy as np
 
-from Lib import T701HT
+from Lib.ArmManager import ArmManager
 
+NO_FEEDBACK = 999.0
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-LEFT_CONFIG = os.path.normpath(
-    os.path.join(SCRIPT_DIR, "..", "T701-HT_robot_param", "T701-HT_left.yaml")
-)
-RIGHT_CONFIG = os.path.normpath(
-    os.path.join(SCRIPT_DIR, "..", "T701-HT_robot_param", "T701-HT_right.yaml")
-)
-
-
-def select_arm():
-    print("\n请选择机械臂 / Select an arm:")
-    print("  1. 左臂 / Left arm")
-    print("  2. 右臂 / Right arm")
-    print("  3. 双臂 / Both arms")
+def fetch_feedback(arm, timeout=1.0, poll=0.05):
+    t0 = time.monotonic()
+    previous = [s.num for s in arm.get_current_state()]
+    seen = set()
     while True:
-        choice = input("请输入 / Enter 1/2/3: ").strip()
-        if choice == "1":
-            return [("左臂 / Left arm", LEFT_CONFIG)]
-        if choice == "2":
-            return [("右臂 / Right arm", RIGHT_CONFIG)]
-        if choice == "3":
-            return [("左臂 / Left arm", LEFT_CONFIG), ("右臂 / Right arm", RIGHT_CONFIG)]
-        print("输入无效，请输入 1、2 或 3。 / Invalid input. Enter 1, 2, or 3.")
+        arm.send_get_motor_state_cmd()
+        time.sleep(poll)
+        states = arm.get_current_state()
+        seen.update(i for i, (s, old) in enumerate(zip(states, previous)) if s.num != old)
+        previous = [s.num for s in states]
+        if len(states) == arm.motor_count and len(seen) == arm.motor_count:
+            break
+        if time.monotonic() - t0 >= timeout:
+            break
+    stale = set(range(arm.motor_count)) - seen
+    return states, arm.get_current_state_gripper() if arm.has_gripper else None, stale
+
+NO_FEEDBACK = 999.0
+
+def gravity_torque(arm, q=None):
+    q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
+    if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
+        raise RuntimeError("关节位置反馈无效")
+    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    limits = np.asarray(arm.max_torque, dtype=float)
+    if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
+            or not ((limits > 0) & np.isfinite(limits)).all()):
+        raise RuntimeError("重力补偿力矩或限幅无效")
+    return np.clip(tau, -limits, limits)
 
 
-def rotation_matrix_to_euler(rotation):
-    sy = np.sqrt(rotation[0, 0] ** 2 + rotation[1, 0] ** 2)
+
+def rot_to_euler(R):
+    """旋转矩阵 → ZYX 欧拉角（度）。"""
+    sy = np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2)
     if sy >= 1e-6:
-        x = np.arctan2(rotation[2, 1], rotation[2, 2])
-        y = np.arctan2(-rotation[2, 0], sy)
-        z = np.arctan2(rotation[1, 0], rotation[0, 0])
-    else:
-        x = np.arctan2(-rotation[1, 2], rotation[1, 1])
-        y = np.arctan2(-rotation[2, 0], sy)
-        z = 0.0
-    return np.degrees([x, y, z])
+        return np.degrees([np.arctan2(R[2, 1], R[2, 2]),
+                           np.arctan2(-R[2, 0], sy),
+                           np.arctan2(R[1, 0], R[0, 0])])
+    return np.degrees([np.arctan2(-R[1, 2], R[1, 1]),
+                       np.arctan2(-R[2, 0], sy),
+                       0.0])
 
 
-def print_matrix(matrix, title, precision=3):
-    print(f"\n{title}:")
-    for row in matrix:
-        print("  [" + "  ".join(f"{value:8.{precision}f}" for value in row) + "]")
+next_report = 0.0
 
 
-def run_cycle(label, robot):
-    robot.send_get_motor_state_cmd()
-    robot.motor_send_cmd()
-    current_angles = np.asarray(robot.get_current_pos(), dtype=float)
-    gravity_torque = robot.get_Gravity(current_angles)
-    torque_limit = np.asarray(robot.max_torque, dtype=float)
-    gravity_torque = np.clip(gravity_torque, -torque_limit, torque_limit)
-    zeros = [0.0] * robot.motor_count
-    robot.pos_vel_tqe_kp_kd(zeros, zeros, gravity_torque, zeros, zeros)
-    fk = robot.forward_kinematics(current_angles)
-
-    print("\n" + "=" * 80)
-    print(f"{label} | 重力补偿 + 正运动学 / Gravity compensation + forward kinematics")
-    print("=" * 80)
-    angles_deg = np.degrees(current_angles)
-    print(f"关节角度 / Joint angles (deg): {[f'{angle:7.2f}' for angle in angles_deg]}")
-    print(f"重力补偿力矩 / Gravity compensation torque (Nm): {[f'{value:7.2f}' for value in gravity_torque]}")
-    if fk is not None:
-        position = fk["position"]
-        rotation = fk["rotation"]
-        euler = rotation_matrix_to_euler(rotation)
-        print(
-            f"末端位置 / Tool position (m): x={position[0]:8.4f}, "
-            f"y={position[1]:8.4f}, z={position[2]:8.4f}"
-        )
-        print_matrix(rotation, "旋转矩阵 / Rotation matrix (R)")
-        print(
-            f"欧拉角 / Euler angles (deg): Roll={euler[0]:7.2f}, "
-            f"Pitch={euler[1]:7.2f}, Yaw={euler[2]:7.2f}"
-        )
-
-
-def stop_robots(robots):
-    for label, robot in robots:
-        try:
-            robot.set_stop()
-        except Exception as error:
-            print(f"停止失败 / Stop failed [{label}]: {error}")
-
-
-def main():
-    robots = []
-    try:
-        for label, config_path in select_arm():
-            robots.append((label, T701HT(config_path)))
-        while True:
-            for label, robot in robots:
-                run_cycle(label, robot)
-            time.sleep(0.002)
-    except KeyboardInterrupt:
-        print("\n程序被中断 / Program interrupted")
-    except Exception as error:
-        print(f"\n错误 / Error: {error}")
-    finally:
-        stop_robots(robots)
-        print("\n所选机械臂电机已停止 / Selected arm motors stopped")
+def report(samples):
+    global next_report
+    now = time.monotonic()
+    if now < next_report:
+        return
+    next_report = now + 0.1
+    for side, (arm, q, tau) in samples.items():
+        fk = arm.forward_kinematics(q)
+        print(f"\n===== {side} =====")
+        print(f"关节角度(度): {[f'{np.degrees(a):7.2f}' for a in q]}")
+        print(f"重力力矩(Nm): {[f'{t:7.2f}' for t in tau]}")
+        if fk:
+            p = fk["position"]
+            e = rot_to_euler(fk["rotation"])
+            print(f"末端位置(m) : x={p[0]:8.4f} y={p[1]:8.4f} z={p[2]:8.4f}")
+            print(f"欧拉角(度)  : R={e[0]:7.2f} P={e[1]:7.2f} Y={e[2]:7.2f}")
+    print("\n" + "=" * 70)
 
 
 if __name__ == "__main__":
-    main()
+    mode = {"1": "left", "2": "right", "3": "both"}.get(
+        input("选择臂（1=左臂 2=右臂 3=双臂）：").strip())
+    if mode is None:
+        sys.exit("无效输入")
+    with ArmManager(mode) as mgr:
+        try:
+            for side, result in mgr.run(fetch_feedback).items():
+                if isinstance(result, Exception) or result[2]:
+                    raise RuntimeError(f"{side} 关节反馈超时")
+                if any(state.fault or not np.isfinite(state.position)
+                       or state.position == NO_FEEDBACK for state in result[0]):
+                    raise RuntimeError(f"{side} 关节反馈无效或电机故障")
+            while True:
+                samples = {}
+                for side, arm in mgr.arms.items():
+                    q = arm.get_current_pos()
+                    samples[side] = arm, q, gravity_torque(arm, q)
+                for arm, _, tau in samples.values():
+                    if arm.has_gripper:
+                        arm.gripper_control_MIT(0, 0, 0, 0, 0, send=False)
+                    arm.pos_vel_tqe_kp_kd(np.zeros(7), np.zeros(7), tau,
+                                            np.zeros(7), np.zeros(7))
+                report(samples)
+                time.sleep(0.002)
+        except KeyboardInterrupt:
+            print("\n\n程序被中断")
+        except Exception as error:
+            print(f"\n错误: {error}")
+        finally:
+            mgr.run("set_brake")
+    print("所有电机已停止")

@@ -1,96 +1,57 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂逆运动学验证；只计算，不下发运动。
+"""逆运动学验证：1=左臂 2=右臂 3=双臂
 
-Verify IK for one or both arms without sending motion commands.
+用当前位姿做 FK → 再用该位姿做 IK → 比较解与当前角度的偏差。
 """
 
-import os
+import sys
 import time
 
 import numpy as np
 
-from Lib import T701HT
+from Lib.ArmManager import ArmManager
 
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-LEFT_CONFIG = os.path.normpath(
-    os.path.join(SCRIPT_DIR, "..", "T701-HT_robot_param", "T701-HT_left.yaml")
-)
-RIGHT_CONFIG = os.path.normpath(
-    os.path.join(SCRIPT_DIR, "..", "T701-HT_robot_param", "T701-HT_right.yaml")
-)
-
-
-def select_arm():
-    print("\n请选择机械臂 / Select an arm:")
-    print("  1. 左臂 / Left arm")
-    print("  2. 右臂 / Right arm")
-    print("  3. 双臂 / Both arms")
-    while True:
-        choice = input("请输入 / Enter 1/2/3: ").strip()
-        if choice == "1":
-            return [("左臂 / Left arm", LEFT_CONFIG)]
-        if choice == "2":
-            return [("右臂 / Right arm", RIGHT_CONFIG)]
-        if choice == "3":
-            return [("左臂 / Left arm", LEFT_CONFIG), ("右臂 / Right arm", RIGHT_CONFIG)]
-        print("输入无效，请输入 1、2 或 3。 / Invalid input. Enter 1, 2, or 3.")
-
-
-def verify_current_pose(label, robot):
-    # 主动请求最新电机反馈，避免一直读取初始化时的缓存状态。 / Request fresh motor feedback instead of rereading cached startup state.
-    robot.send_get_motor_state_cmd()
-    robot.motor_send_cmd()
-    current_angles = robot.get_current_pos()
-    fk = robot.forward_kinematics(current_angles)
+def verify(side, arm):
+    """当前姿态 → FK → IK → 误差。"""
+    arm.send_get_motor_state_cmd()
+    time.sleep(0.05)
+    current = arm.get_current_pos()
+    fk = arm.forward_kinematics(current)
     if fk is None:
+        print(f"{side}臂: FK 失败")
         return
 
-    position = fk["position"]
-    print(
-        f"{label} | 当前关节角 / Current joint angles (rad): "
-        f"{[f'{angle:.4f}' for angle in current_angles]}"
-    )
-    print(
-        f"{label} | TCP 位置 / TCP position (m): "
-        f"x={position[0]:.4f}, y={position[1]:.4f}, z={position[2]:.4f}"
-    )
+    ik = arm.inverse_kinematics(fk["position"], fk["rotation"], current)
+    if ik is None:
+        print(f"{side}臂: IK 求解失败")
+        return
 
-    ik_angles = robot.inverse_kinematics(
-        fk["position"], fk["rotation"], current_angles
-    )
-    if ik_angles is not None:
-        errors = np.abs(current_angles - ik_angles)
-        print(f"{label} | 最大逆解误差 / Maximum IK error: {np.max(errors):.4f} rad")
+    err = np.abs(current - ik)
+    print(f"{side}臂: 最大逆解误差 {np.max(err):.4f} rad, "
+          f"平均 {np.mean(err):.4f} rad  "
+          f"{'✅' if np.max(err) < 0.01 else '⚠'}")
 
 
-def stop_robots(robots):
-    for label, robot in robots:
-        try:
-            robot.set_stop()
-        except Exception as error:
-            print(f"停止失败 / Stop failed [{label}]: {error}")
-
-
-def main():
-    robots = []
+def main(mgr):
     try:
-        for label, config_path in select_arm():
-            robots.append((label, T701HT(config_path)))
-
         while True:
             print("\n" + "=" * 60)
-            for label, robot in robots:
-                verify_current_pose(label, robot)
+            for side in mgr.sides:
+                verify(side, mgr[side])
             time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\n程序被中断 / Program interrupted")
-    except Exception as error:
-        print(f"\n错误 / Error: {error}")
-    finally:
-        stop_robots(robots)
-        print("\n所选机械臂电机已停止 / Selected arm motors stopped")
+        print("\n\n程序被中断")
 
 
 if __name__ == "__main__":
-    main()
+    mode = {"1": "left", "2": "right", "3": "both"}.get(
+        input("选择臂（1=左 2=右 3=双臂）：").strip())
+    if mode is None:
+        sys.exit("无效输入")
+
+    with ArmManager(mode) as mgr:
+        try:
+            main(mgr)
+        finally:
+            print("\n所有电机已停止")

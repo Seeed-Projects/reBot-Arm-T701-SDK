@@ -1,168 +1,210 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂 SSH 键盘笛卡尔增量位置控制。
+"""
+机械臂笛卡尔空间键盘控制（左臂 / 右臂 / 双臂）
 
-SSH keyboard Cartesian incremental position control for one or both arms.
+W/S: X 前后    A/D: Y 左右    Q/E: Z 上下
+1/2: 绕 X 转   3/4: 绕 Y 转   5/6: 绕 Z 转   ESC: 退出
+
+双臂模式下按镜像关系下发：位置 Y 取反、绕 X/Z 的旋转取反。
 """
 
-import os
 import time
 
 import numpy as np
+from pynput import keyboard
+from hightorque_robot import QUERY_MODE_FAULT_POS_VEL_TQE
 
-from Lib import T701HT
-from Lib.t701_ht import register_arm, return_home_on_exit
-from Lib.t701_ht import legacy_tool_rotation
-from Lib.keyboard_arm_utils import (
-    create_arm_states,
-    mirror_rotation,
-    mirror_translation,
-    move_selected_joints,
-    safe_targets,
-    stop_states,
-    zero_targets,
-)
-from Lib.terminal_keyboard import keyboard
+from Lib.ArmManager import ArmManager
+
+NO_FEEDBACK = 999.0
+
+def gravity_torque(arm, q=None):
+    q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
+    if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
+        raise RuntimeError("关节位置反馈无效")
+    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    limits = np.asarray(arm.max_torque, dtype=float)
+    if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
+            or not ((limits > 0) & np.isfinite(limits)).all()):
+        raise RuntimeError("重力补偿力矩或限幅无效")
+    return np.clip(tau, -limits, limits)
 
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-arm_states = []
+POS_STEP = 0.005  # 每按一次移动 5mm
+ROT_STEP = 0.03  # 每按一次转约 1.7°
+CONTROL_RATE = 0.01
+KP = [30.0, 50.0, 60.0, 25.0, 15.0, 10.0, 10.0]
+KD = [3.0, 5.0, 6.0, 2.5, 1.5, 1.0, 1.0]
+MIRROR = np.diag([1.0, -1.0, 1.0])  # 右臂相对左臂的镜像
+
+ARM_POSE = {
+    "w": ("pos", 0, +1), "s": ("pos", 0, -1),
+    "a": ("pos", 1, +1), "d": ("pos", 1, -1),
+    "q": ("pos", 2, +1), "e": ("pos", 2, -1),
+    "1": ("rot", 0, +1), "2": ("rot", 0, -1),
+    "3": ("rot", 1, +1), "4": ("rot", 1, -1),
+    "5": ("rot", 2, +1), "6": ("rot", 2, -1),
+}
+
 running = True
-position_changed = False
-position_delta = 0.005
-rotation_delta = 0.03
 
 
-def rotation_matrix_x(angle):
+def axis_matrix(axis, angle):
+    """绕指定轴旋转的小角度矩阵。"""
     c, s = np.cos(angle), np.sin(angle)
-    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-
-
-def rotation_matrix_y(angle):
-    c, s = np.cos(angle), np.sin(angle)
-    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-
-
-def rotation_matrix_z(angle):
-    c, s = np.cos(angle), np.sin(angle)
+    if axis == 0:
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    if axis == 1:
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-def on_press(key):
-    global position_changed
-    if not hasattr(key, "char") or not key.char:
-        return
-    char = key.char.lower()
-    translations = {
-        "w": [position_delta, 0.0, 0.0],
-        "s": [-position_delta, 0.0, 0.0],
-        "a": [0.0, position_delta, 0.0],
-        "d": [0.0, -position_delta, 0.0],
-        "q": [0.0, 0.0, position_delta],
-        "e": [0.0, 0.0, -position_delta],
-    }
-    rotations = {
-        "1": rotation_matrix_x(rotation_delta),
-        "2": rotation_matrix_x(-rotation_delta),
-        "3": rotation_matrix_y(rotation_delta),
-        "4": rotation_matrix_y(-rotation_delta),
-        "5": rotation_matrix_z(rotation_delta),
-        "6": rotation_matrix_z(-rotation_delta),
-    }
-    if char in translations:
-        for state in arm_states:
-            state["target_position"] += mirror_translation(
-                translations[char],
-                state["mirror_sign"],
-            )
-        position_changed = True
-    elif char in rotations:
-        for state in arm_states:
-            increment = mirror_rotation(rotations[char], state["mirror_sign"])
-            state["target_rotation"] = state["target_rotation"] @ legacy_tool_rotation(increment)
-        position_changed = True
+class ArmTarget:
+    """单条臂的目标位姿；镜像只影响 Y 位移和绕 X/Z 的旋转。"""
+
+    def __init__(self, arm, mirrored):
+        self.arm = arm
+        self.mirror = MIRROR if mirrored else np.eye(3)
+        self.joint = np.asarray(arm.get_current_pos(), dtype=float)
+        fk = arm.forward_kinematics(self.joint)
+        self.pos = np.asarray(fk["position"], dtype=float)
+        self.rot = np.asarray(fk["rotation"], dtype=float)
+        self.start_position = self.pos.copy()
+        self.changed = False
+        self.last_sent_motor = None
+        self.last_sent_torque = None
+
+    def nudge(self, axis, delta):
+        unit = np.zeros(3)
+        unit[axis] = delta
+        self.pos += self.mirror @ unit
+        self.changed = True
+
+    def turn(self, axis, delta):
+        rotation = self.mirror @ axis_matrix(axis, delta) @ self.mirror
+        self.rot = self.rot @ rotation
+        self.changed = True
+
+    def apply(self):
+        """目标变化时求 IK，每个控制周期持续发送最后接受的关节目标。"""
+        joint = self.joint
+        if self.changed:
+            candidate = self.arm.inverse_kinematics(
+                self.pos.tolist(), self.rot, self.joint, multi_init=False)
+            self.changed = False
+            if candidate is None:
+                print("\n逆解无解，继续保持上一关节目标")
+            else:
+                joint = np.asarray(candidate, dtype=float)
+        motor = np.asarray(joint, dtype=float)
+        torque = gravity_torque(self.arm)
+        if not self.arm.pos_vel_tqe_kp_kd(
+                motor, [0.0] * self.arm.motor_count, torque, KP, KD):
+            print("\nMIT 目标被拒绝；上一目标未更新")
+            return
+        self.joint = np.asarray(joint, dtype=float)
+        self.last_sent_motor = motor.copy()
+        self.last_sent_torque = torque.copy()
+
+    def show(self):
+        motor_actual = np.asarray(self.arm.get_current_pos(), dtype=float)
+        actual = np.asarray(self.arm.forward_kinematics(motor_actual)["position"])
+        predicted = np.asarray(self.arm.forward_kinematics(self.joint)["position"])
+        motor_target = self.joint
+
+        def xyz_mm(value):
+            return "[" + ",".join(f"{v:+8.2f}" for v in value * 1000) + "]"
+
+        def angles(value):
+            return "[" + ",".join(f"{v:+.4f}" for v in value) + "]"
+
+        states = self.arm.get_current_state()
+        faults = [getattr(s, "fault", "未知") for s in states]
+        modes = [getattr(s, "mode", "未知") for s in states]
+        torque_actual = np.asarray([s.torque for s in states], dtype=float)
+        sent = "尚未发送 MIT" if self.last_sent_motor is None else angles(self.last_sent_motor)
+        sent_torque = "尚未发送 MIT" if self.last_sent_torque is None else angles(self.last_sent_torque)
+        return (f"base XYZ(mm): 目标={xyz_mm(self.pos)} "
+                f"IK预测={xyz_mm(predicted)} 反馈FK={xyz_mm(actual)}\n"
+                f"相对起点(mm): 目标Δ={xyz_mm(self.pos - self.start_position)} "
+                f"反馈Δ={xyz_mm(actual - self.start_position)}\n"
+                f"电机角(rad): 最近MIT={sent} 反馈={angles(motor_actual)}\n"
+                f"URDF角(rad): 反馈={angles(motor_actual * self.arm.joint_signs)} "
+                f"最大关节跟随误差={np.max(np.abs(motor_target - motor_actual)):.4f} rad\n"
+                f"各关节故障码={faults} 模式原始值={modes}\n"
+                f"力矩(Nm): MIT前馈={sent_torque} 反馈={angles(torque_actual)}")
 
 
-def on_release(key):
+def on_press(key, targets):
     global running
     if key == keyboard.Key.esc:
+        print("\n退出中...")
         running = False
-        print("\n检测到 ESC，准备退出 / ESC pressed. Exiting...")
         return False
+    char = getattr(key, "char", None)
+    if not char or char.lower() not in ARM_POSE:
+        return None
+    kind, axis, sign = ARM_POSE[char.lower()]
+    for target in targets.values():
+        if kind == "pos":
+            target.nudge(axis, POS_STEP * sign)
+        else:
+            target.turn(axis, ROT_STEP * sign)
+    return None
 
 
-@return_home_on_exit(control_mode="mit")
 def main():
-    global arm_states, running, position_changed
-    running = True
-    position_changed = False
-    arm_states = []
-    listener = None
-    kp = [30.0, 50.0, 60.0, 25.0, 15.0, 10.0, 10.0]
-    kd = [3.0, 5.0, 6.0, 2.5, 1.5, 1.0, 1.0]
-    try:
-        arm_states = create_arm_states(T701HT, SCRIPT_DIR)
-        move_selected_joints(
-            arm_states,
-            safe_targets(arm_states),
-            "移动到 VR 初始姿态 / Moving to the initial VR pose",
-            control_mode="mit", kp=kp, kd=kd,
-        )
-        for state in arm_states:
-            robot = state["robot"]
-            robot.send_get_motor_state_cmd()
-            robot.motor_send_cmd()
-            joint = np.asarray(robot.get_current_pos(), dtype=float)
-            fk = robot.forward_kinematics(joint)
-            state["target_position"] = np.asarray(fk["position"], dtype=float)
-            state["target_rotation"] = np.asarray(fk["rotation"], dtype=float)
-            state["last_valid_joint"] = joint
+    global running
+    choice = input("选择臂（1=左 2=右 3=双臂）：").strip()
+    mode = {"1": "left", "2": "right", "3": "both"}.get(choice)
+    if mode is None:
+        raise SystemExit("无效输入")
 
-        print("\nW/S:X  A/D:Y  Q/E:Z  1/2:Rx  3/4:Ry  5/6:Rz  ESC:退出/Exit")
-        listener = keyboard.Listener(on_press=on_press, on_release=on_release)
+    with ArmManager(mode) as mgr:
+        mgr.print_summary()
+        for arm in mgr:
+            arm.set_state_query(QUERY_MODE_FAULT_POS_VEL_TQE)
+        mgr.prepare()  # 回零位 → 到初始位置
+
+        for side in mgr.sides:
+            mgr[side].send_get_motor_state_cmd()
+        time.sleep(0.2)
+
+        # 双臂时右臂镜像；单臂时直接控制
+        targets = {side: ArmTarget(mgr[side], mode == "both" and side == "right")
+                   for side in mgr.sides}
+        for side, target in targets.items():
+            print(f"{side} 起点: {target.show()}")
+
+        print("\nW/S前后  A/D左右  Q/E上下  1/2/3/4/5/6旋转  ESC退出\n")
+        print("平移方向固定在 T701-HT base；反馈FK由真实电机角计算，仍需与实物核对。")
+        listener = keyboard.Listener(on_press=lambda k: on_press(k, targets))
         listener.start()
-        last_print = time.monotonic() - 1.0
-        while running:
-            if position_changed:
-                for state in arm_states:
-                    robot = state["robot"]
-                    solution = robot.inverse_kinematics(
-                        state["target_position"].tolist(),
-                        state["target_rotation"],
-                        state["last_valid_joint"],
-                        multi_init=False,
-                    )
-                    if solution is None:
-                        print(f"\n{state['label']} | 逆运动学无解，保持上一目标 / No IK solution. Holding the previous target.")
-                        continue
-                    gravity = np.asarray(robot.get_Gravity(solution), dtype=float)
-                    robot.pos_vel_tqe_kp_kd(
-                        solution,
-                        [0.0] * robot.motor_count,
-                        gravity,
-                        kp,
-                        kd,
-                    )
-                    state["last_valid_joint"] = solution
-                position_changed = False
 
-            now = time.monotonic()
-            if now - last_print >= 0.2:
-                summaries = []
-                for state in arm_states:
-                    current = state["robot"].forward_kinematics()["position"]
-                    summaries.append(
-                        f"{state['label']} | 目标 / target={np.round(state['target_position'], 3)} "
-                        f"实测 / actual={np.round(current, 3)}"
-                    )
-                print("\r" + " | ".join(summaries), end="")
-                last_print = now
-            time.sleep(0.01)
-    except KeyboardInterrupt:
-        print("\n程序被中断 / Program interrupted")
-    finally:
-        if listener is not None:
+        try:
+            next_query = next_print = 0.0
+            while running:
+                now = time.monotonic()
+                if now >= next_query:
+                    for arm in mgr:
+                        arm.send_get_motor_state_cmd()
+                    next_query = now + 0.05
+                for target in targets.values():
+                    target.apply()
+                if now >= next_print:
+                    for side, target in targets.items():
+                        print(f"\n[{side}] {target.show()}", flush=True)
+                    next_print = now + 0.5
+                time.sleep(CONTROL_RATE)
+        finally:
             listener.stop()
+            mgr.finish()  # 回零位 → 制动
+            for side in mgr.sides:
+                print(f"\n{side} 当前关节: {np.round(mgr[side].get_current_pos(), 3).tolist()}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n用户中断")

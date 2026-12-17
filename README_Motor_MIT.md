@@ -1,5 +1,7 @@
 # T701-HT single-motor MIT control
 
+> Legacy branch only (legacy/pre-v2). This single-motor example has not been ported to V6. Do not run it in the V2 environment.
+
 [简体中文](README_Motor_MIT_CN.md)
 
 ## 1. Prepare the hardware

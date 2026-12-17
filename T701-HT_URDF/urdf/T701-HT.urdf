@@ -1,9 +1,8 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com)
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
 <robot name="T701-HT">
-  <mujoco>
-    <compiler meshdir="../meshes/" balanceinertia="true" discardvisual="false" />
-  </mujoco>
-
   <link name="base_link">
     <inertial>
       <origin xyz="0.00097591 1.609e-05 0.30789235" rpy="0 0 0" />
@@ -13,7 +12,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/base_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/base_link.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -22,11 +21,11 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/base_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/base_link.STL" />
       </geometry>
     </collision>
   </link>
-  <link name="l_joint1_link">
+  <link name="l_link1">
     <inertial>
       <origin xyz="-0.00713338 0.05355602 1.817e-05" rpy="0 0 0" />
       <mass value="1.15977606" />
@@ -35,7 +34,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint1_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link1.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -44,18 +43,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint1_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link1.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint1_link" type="revolute">
+  <joint name="l_joint1" type="revolute">
     <origin xyz="0 0.126 0.513" rpy="0 0 0" />
     <parent link="base_link" />
-    <child link="l_joint1_link" />
+    <child link="l_link1" />
     <axis xyz="0 1 0" />
     <limit lower="-3.0543" upper="1.6581" effort="70" velocity="60" />
   </joint>
-  <link name="l_joint2_link">
+  <link name="l_link2">
     <inertial>
       <origin xyz="-0.01934445 -1.746e-05 -0.04177167" rpy="0 0 0" />
       <mass value="0.15403929" />
@@ -64,7 +63,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint2_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link2.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -73,18 +72,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint2_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link2.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint2_link" type="revolute">
+  <joint name="l_joint2" type="revolute">
     <origin xyz="0 0.059 0" rpy="0 0 0" />
-    <parent link="l_joint1_link" />
-    <child link="l_joint2_link" />
+    <parent link="l_link1" />
+    <child link="l_link2" />
     <axis xyz="1 0 0" />
     <limit lower="-0.2793" upper="3.4208" effort="70" velocity="60" />
   </joint>
-  <link name="l_joint3_link">
+  <link name="l_link3">
     <inertial>
       <origin xyz="-0.00114099 0.00138093 -0.09427347" rpy="0 0 0" />
       <mass value="1.59167035" />
@@ -93,7 +92,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint3_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link3.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -102,18 +101,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint3_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link3.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint3_link" type="revolute">
+  <joint name="l_joint3" type="revolute">
     <origin xyz="0.00075 0 -0.0649" rpy="0 0 0" />
-    <parent link="l_joint2_link" />
-    <child link="l_joint3_link" />
+    <parent link="l_link2" />
+    <child link="l_link3" />
     <axis xyz="0 0 1" />
     <limit lower="-1.5708" upper="1.5708" effort="45" velocity="78" />
   </joint>
-  <link name="l_joint4_link">
+  <link name="l_link4">
     <inertial>
       <origin xyz="-0.00065026 0.00101787 -0.05992116" rpy="0 0 0" />
       <mass value="0.59443643" />
@@ -122,7 +121,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint4_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link4.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -131,18 +130,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint4_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link4.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint4_link" type="revolute">
+  <joint name="l_joint4" type="revolute">
     <origin xyz="0 0 -0.1612" rpy="0 0 0" />
-    <parent link="l_joint3_link" />
-    <child link="l_joint4_link" />
+    <parent link="l_link3" />
+    <child link="l_link4" />
     <axis xyz="0 1 0" />
     <limit lower="-2.2689" upper="1.0472" effort="45" velocity="78" />
   </joint>
-  <link name="l_joint5_link">
+  <link name="l_link5">
     <inertial>
       <origin xyz="0.00042174 -0.00054391 -0.04890851" rpy="0 0 0" />
       <mass value="0.61984822" />
@@ -151,7 +150,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint5_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link5.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -160,18 +159,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint5_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link5.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint5_link" type="revolute">
+  <joint name="l_joint5" type="revolute">
     <origin xyz="0 0 -0.091909" rpy="0 0 0" />
-    <parent link="l_joint4_link" />
-    <child link="l_joint5_link" />
+    <parent link="l_link4" />
+    <child link="l_link5" />
     <axis xyz="0 0 1" />
     <limit lower="-1.3614" upper="1.3614" effort="21" velocity="75" />
   </joint>
-  <link name="l_joint6_link">
+  <link name="l_link6">
     <inertial>
       <origin xyz="3.877e-05 0.0021645 -0.00011367" rpy="0 0 0" />
       <mass value="0.29523734" />
@@ -180,7 +179,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint6_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link6.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -189,27 +188,27 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint6_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link6.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint6_link" type="revolute">
+  <joint name="l_joint6" type="revolute">
     <origin xyz="0 0 -0.1276" rpy="0 0 0" />
-    <parent link="l_joint5_link" />
-    <child link="l_joint6_link" />
+    <parent link="l_link5" />
+    <child link="l_link6" />
     <axis xyz="1 0 0" />
     <limit lower="-0.7854" upper="0.7854" effort="21" velocity="75" />
   </joint>
-  <link name="l_joint7_link">
+  <link name="l_link7">
     <inertial>
-      <origin xyz="0.08046172 0.00025452 0.00134164" rpy="0 0 0" />
-      <mass value="0.67662928" />
-      <inertia ixx="0.00061505" ixy="1.692e-05" ixz="-1.013e-05" iyy="0.00120721" iyz="-1.04e-06" izz="0.0014148" />
+      <origin xyz="0.06653451 -0.00094788 0.00172368" rpy="0 0 0" />
+      <mass value="0.52695959" />
+      <inertia ixx="0.00057227" ixy="4.018e-05" ixz="-2.277e-05" iyy="0.00065833" iyz="1.925e-05" izz="0.00084929" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint7_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link7.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -218,18 +217,78 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/l_joint7_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/l_link7.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_l_joint7_link" type="revolute">
+  <joint name="l_joint7" type="revolute">
     <origin xyz="0 0 0" rpy="0 0 0" />
-    <parent link="l_joint6_link" />
-    <child link="l_joint7_link" />
+    <parent link="l_link6" />
+    <child link="l_link7" />
     <axis xyz="0 1 0" />
     <limit lower="0" upper="3.14" effort="10" velocity="160" />
   </joint>
-  <link name="r_joint1_link">
+  <link name="l_gripperA_link">
+    <inertial>
+      <origin xyz="0.02240969 0.00123667 8.804e-05" rpy="0 0 0" />
+      <mass value="0.07994022" />
+      <inertia ixx="1.351e-05" ixy="-4.94e-06" ixz="1.3e-07" iyy="4.824e-05" iyz="9e-08" izz="4.789e-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/l_gripperA_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/l_gripperA_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="l_joint_gripperA" type="prismatic">
+    <!-- q=0: closed; q=0.05 m: fully open. Finger B mimics -q. -->
+    <origin xyz="0.11315 -0.017 0" rpy="0 0 0" />
+    <parent link="l_link7" />
+    <child link="l_gripperA_link" />
+    <axis xyz="0 -1 0" />
+    <limit lower="0" upper="0.05" effort="0" velocity="0" />
+  </joint>
+  <link name="l_gripperB_link">
+    <inertial>
+      <origin xyz="0.02240969 -0.00123667 -8.804e-05" rpy="0 0 0" />
+      <mass value="0.07994022" />
+      <inertia ixx="1.351e-05" ixy="4.94e-06" ixz="-1.3e-07" iyy="4.824e-05" iyz="9e-08" izz="4.789e-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/l_gripperB_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/l_gripperB_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="l_joint_gripperB" type="prismatic">
+    <origin xyz="0.11315 0.017 0" rpy="0 0 0" />
+    <parent link="l_link7" />
+    <child link="l_gripperB_link" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-0.05" upper="0" effort="0" velocity="0" />
+    <mimic joint="l_joint_gripperA" multiplier="-1" offset="0" />
+  </joint>
+  <link name="r_link1">
     <inertial>
       <origin xyz="-0.00712821 -0.05359231 6.003e-05" rpy="0 0 0" />
       <mass value="1.15977606" />
@@ -238,7 +297,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint1_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link1.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -247,18 +306,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint1_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link1.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint1_link" type="revolute">
+  <joint name="r_joint1" type="revolute">
     <origin xyz="0 -0.126 0.513" rpy="0 0 0" />
     <parent link="base_link" />
-    <child link="r_joint1_link" />
-    <axis xyz="0 1 0" />
-    <limit lower="-3.0543" upper="1.6581" effort="70" velocity="60" />
+    <child link="r_link1" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-1.6581" upper="3.0543" effort="70" velocity="60" />
   </joint>
-  <link name="r_joint2_link">
+  <link name="r_link2">
     <inertial>
       <origin xyz="-0.01934445 -1.746e-05 -0.04177167" rpy="0 0 0" />
       <mass value="0.15403929" />
@@ -267,7 +326,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint2_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link2.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -276,18 +335,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint2_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link2.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint2_link" type="revolute">
+  <joint name="r_joint2" type="revolute">
     <origin xyz="0 -0.059 0" rpy="0 0 0" />
-    <parent link="r_joint1_link" />
-    <child link="r_joint2_link" />
+    <parent link="r_link1" />
+    <child link="r_link2" />
     <axis xyz="1 0 0" />
     <limit lower="-3.4208" upper="0.2793" effort="70" velocity="60" />
   </joint>
-  <link name="r_joint3_link">
+  <link name="r_link3">
     <inertial>
       <origin xyz="-0.00138122 -0.00129708 -0.09427347" rpy="0 0 0" />
       <mass value="1.59167035" />
@@ -296,7 +355,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint3_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link3.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -305,47 +364,47 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint3_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link3.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint3_link" type="revolute">
+  <joint name="r_joint3" type="revolute">
     <origin xyz="0.00075 0 -0.0649" rpy="0 0 0" />
-    <parent link="r_joint2_link" />
-    <child link="r_joint3_link" />
+    <parent link="r_link2" />
+    <child link="r_link3" />
     <axis xyz="0 0 1" />
     <limit lower="-1.5708" upper="1.5708" effort="45" velocity="78" />
   </joint>
-  <link name="r_joint4_link">
+  <link name="r_link4">
     <inertial>
       <origin xyz="-0.00064978 -0.00121462 -0.0599215" rpy="0 0 0" />
       <mass value="0.5938752" />
       <inertia ixx="0.00092486" ixy="-9.3e-07" ixz="3.97e-06" iyy="0.00075484" iyz="3.934e-05" izz="0.00065341" />
     </inertial>
     <visual>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 -0.038822 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint4_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link4.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
       </material>
     </visual>
     <collision>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 -0.038822 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint4_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link4.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint4_link" type="revolute">
+  <joint name="r_joint4" type="revolute">
     <origin xyz="0 0 -0.1612" rpy="0 0 0" />
-    <parent link="r_joint3_link" />
-    <child link="r_joint4_link" />
-    <axis xyz="0 1 0" />
-    <limit lower="-2.2689" upper="1.0472" effort="45" velocity="78" />
+    <parent link="r_link3" />
+    <child link="r_link4" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-1.0472" upper="2.2689" effort="45" velocity="78" />
   </joint>
-  <link name="r_joint5_link">
+  <link name="r_link5">
     <inertial>
       <origin xyz="0.00038173 -0.00054314 -0.04902034" rpy="0 0 0" />
       <mass value="0.62073038" />
@@ -354,7 +413,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint5_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link5.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -363,18 +422,18 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint5_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link5.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint5_link" type="revolute">
+  <joint name="r_joint5" type="revolute">
     <origin xyz="0 0 -0.091914" rpy="0 0 0" />
-    <parent link="r_joint4_link" />
-    <child link="r_joint5_link" />
+    <parent link="r_link4" />
+    <child link="r_link5" />
     <axis xyz="0 0 1" />
     <limit lower="-1.3614" upper="1.3614" effort="21" velocity="75" />
   </joint>
-  <link name="r_joint6_link">
+  <link name="r_link6">
     <inertial>
       <origin xyz="0.00019167 -0.0021645 -0.00011638" rpy="0 0 0" />
       <mass value="0.29523734" />
@@ -383,7 +442,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint6_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link6.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -392,27 +451,27 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint6_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link6.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint6_link" type="revolute">
+  <joint name="r_joint6" type="revolute">
     <origin xyz="0 0 -0.1276" rpy="0 0 0" />
-    <parent link="r_joint5_link" />
-    <child link="r_joint6_link" />
+    <parent link="r_link5" />
+    <child link="r_link6" />
     <axis xyz="1 0 0" />
     <limit lower="-0.7854" upper="0.7854" effort="21" velocity="75" />
   </joint>
-  <link name="r_joint7_link">
+  <link name="r_link7">
     <inertial>
-      <origin xyz="0.080543 -0.0003097 0.00141262" rpy="0 0 0" />
-      <mass value="0.67558257" />
-      <inertia ixx="0.0006136" ixy="-1.886e-05" ixz="-9.61e-06" iyy="0.00120411" iyz="-1.57e-06" izz="0.00141065" />
+      <origin xyz="0.06747122 -0.0003919 0.00177423" rpy="0 0 0" />
+      <mass value="0.53818355" />
+      <inertia ixx="0.00061266" ixy="-1.602e-05" ixz="-2.209e-05" iyy="0.00067389" iyz="1.974e-05" izz="0.00090523" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint7_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link7.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -421,15 +480,75 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../meshes/r_joint7_link.STL" />
+        <mesh filename="package://T701-HT_URDF/meshes/r_link7.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="A_r_joint7_link" type="revolute">
+  <joint name="r_joint7" type="revolute">
     <origin xyz="0 0 0" rpy="0 0 0" />
-    <parent link="r_joint6_link" />
-    <child link="r_joint7_link" />
-    <axis xyz="0 1 0" />
-    <limit lower="0" upper="3.14" effort="10" velocity="160" />
+    <parent link="r_link6" />
+    <child link="r_link7" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-3.14" upper="0" effort="10" velocity="160" />
+  </joint>
+  <link name="r_gripperA_link">
+    <inertial>
+      <origin xyz="0.02240969 0.00123667 8.804e-05" rpy="0 0 0" />
+      <mass value="0.07994022" />
+      <inertia ixx="1.351e-05" ixy="-4.94e-06" ixz="1.3e-07" iyy="4.824e-05" iyz="9e-08" izz="4.789e-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/r_gripperA_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/r_gripperA_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="r_joint_gripperA" type="prismatic">
+    <!-- q=0: closed; q=0.05 m: fully open. Finger B mimics -q. -->
+    <origin xyz="0.11315 -0.017 0" rpy="0 0 0" />
+    <parent link="r_link7" />
+    <child link="r_gripperA_link" />
+    <axis xyz="0 -1 0" />
+    <limit lower="0" upper="0.05" effort="0" velocity="0" />
+  </joint>
+  <link name="r_gripperB_link">
+    <inertial>
+      <origin xyz="0.02240969 -0.00123667 -8.804e-05" rpy="0 0 0" />
+      <mass value="0.07994022" />
+      <inertia ixx="1.351e-05" ixy="4.94e-06" ixz="-1.3e-07" iyy="4.824e-05" iyz="9e-08" izz="4.789e-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/r_gripperB_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.576470588235294 0.596078431372549 0.529411764705882 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://T701-HT_URDF/meshes/r_gripperB_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="r_joint_gripperB" type="prismatic">
+    <origin xyz="0.11315 0.017 0" rpy="0 0 0" />
+    <parent link="r_link7" />
+    <child link="r_gripperB_link" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-0.05" upper="0" effort="0" velocity="0" />
+    <mimic joint="r_joint_gripperA" multiplier="-1" offset="0" />
   </joint>
 </robot>

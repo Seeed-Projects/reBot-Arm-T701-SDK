@@ -1,203 +1,198 @@
 #!/usr/bin/env python3
-"""左臂、右臂或双臂 SSH 键盘 DLS、零空间锁定与关节 PD 控制。
+"""
+机械臂笛卡尔空间 PD 控制 + 零空间锁臂角（左臂 / 右臂 / 双臂）
 
-SSH keyboard DLS, nullspace locking, and joint PD control for one or both arms.
+W/S: X   A/D: Y   Q/E: Z
+1/2: 绕 X   3/4: 绕 Y   5/6: 绕 Z   R: 重新锁定当前臂角   ESC: 退出
+
+双臂模式下右臂按镜像关系运动：Y 反向、绕 X/Z 的旋转反向。
 """
 
-import os
 import time
 
 import numpy as np
-from scipy.spatial.transform import Rotation
+from pynput import keyboard
+from scipy.spatial.transform import Rotation as R
 
 from Lib import T701HT
-from Lib.t701_ht import register_arm, return_home_on_exit
-from Lib.keyboard_arm_utils import (
-    create_arm_states,
-    mirror_rotation,
-    mirror_translation,
-    move_selected_joints,
-    safe_targets,
-    stop_states,
-    zero_targets,
-)
-from Lib.terminal_keyboard import keyboard
+from Lib.ArmManager import ArmManager
+
+NO_FEEDBACK = 999.0
+
+def gravity_torque(arm, q=None):
+    q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
+    if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
+        raise RuntimeError("关节位置反馈无效")
+    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    limits = np.asarray(arm.max_torque, dtype=float)
+    if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
+            or not ((limits > 0) & np.isfinite(limits)).all()):
+        raise RuntimeError("重力补偿力矩或限幅无效")
+    return np.clip(tau, -limits, limits)
 
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-arm_states = []
+POS_STEP = 0.005
+ROT_STEP = 0.03
+DT = 0.01
+DAMPING = 0.03
+K_TASK = np.array([8.0, 8.0, 8.0, 7.0, 7.0, 7.0])  # 位姿误差 → 末端速度
+TWIST_LIMIT = np.array([0.5, 0.5, 0.5, 2.0, 2.0, 2.0])
+K_NULL = np.array([1.5, 2.0, 2.0, 1.2, 0.8, 0.6, 0.6])  # 拉回锁定臂角
+D_NULL = np.array([0.15, 0.20, 0.20, 0.12, 0.08, 0.05, 0.05])
+KP_PD = [25.0, 35.0, 40.0, 20.0, 10.0, 8.0, 8.0]
+KD_PD = [2.5, 3.5, 4.0, 2.0, 1.0, 0.8, 0.8]
+MAX_JOINT_VEL = np.array([1.2, 1.2, 1.2, 1.2, 1.8, 1.8, 1.8])
+MIRROR = np.diag([1.0, -1.0, 1.0])
+
+KEY_MAP = {
+    "w": ("pos", 0, +1), "s": ("pos", 0, -1),
+    "a": ("pos", 1, +1), "d": ("pos", 1, -1),
+    "q": ("pos", 2, +1), "e": ("pos", 2, -1),
+    "1": ("rot", 0, +1), "2": ("rot", 0, -1),
+    "3": ("rot", 1, +1), "4": ("rot", 1, -1),
+    "5": ("rot", 2, +1), "6": ("rot", 2, -1),
+}
+
 running = True
-target_changed = False
-relock_requested = False
-position_delta = 0.005
-rotation_delta = np.deg2rad(3.0)
 
 
-def rotation_matrix_x(angle):
+def axis_matrix(axis, angle):
     c, s = np.cos(angle), np.sin(angle)
-    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-
-
-def rotation_matrix_y(angle):
-    c, s = np.cos(angle), np.sin(angle)
-    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-
-
-def rotation_matrix_z(angle):
-    c, s = np.cos(angle), np.sin(angle)
+    if axis == 0:
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    if axis == 1:
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-def on_press(key):
-    global target_changed, relock_requested
-    if not hasattr(key, "char") or not key.char:
-        return
-    char = key.char.lower()
-    translations = {
-        "w": [position_delta, 0.0, 0.0],
-        "s": [-position_delta, 0.0, 0.0],
-        "a": [0.0, position_delta, 0.0],
-        "d": [0.0, -position_delta, 0.0],
-        "q": [0.0, 0.0, position_delta],
-        "e": [0.0, 0.0, -position_delta],
-    }
-    rotations = {
-        "1": rotation_matrix_x(rotation_delta),
-        "2": rotation_matrix_x(-rotation_delta),
-        "3": rotation_matrix_y(rotation_delta),
-        "4": rotation_matrix_y(-rotation_delta),
-        "5": rotation_matrix_z(rotation_delta),
-        "6": rotation_matrix_z(-rotation_delta),
-    }
-    if char == "r":
-        relock_requested = True
-    elif char in translations:
-        for state in arm_states:
-            state["target_position"] += mirror_translation(
-                translations[char],
-                state["mirror_sign"],
-            )
-        target_changed = True
-    elif char in rotations:
-        for state in arm_states:
-            increment = mirror_rotation(rotations[char], state["mirror_sign"])
-            state["target_rotation"] = increment @ state["target_rotation"]
-        target_changed = True
+class ArmPD:
+    """一条臂的目标位姿、锁定臂角和上周期关节目标。"""
+
+    def __init__(self, arm, mirrored):
+        self.arm = arm
+        self.mirror = MIRROR if mirrored else np.eye(3)
+        joint = np.asarray(arm.get_current_pos(), dtype=float)
+        fk = arm.forward_kinematics(joint)
+        self.target_pos = np.asarray(fk["position"], dtype=float)
+        self.target_rot = np.asarray(fk["rotation"], dtype=float)
+        self.lock = joint.copy()
+        self.q_des = joint.copy()
+        self.relock = False
+        self.lower = np.asarray(arm.joint_limits["lower"], dtype=float)
+        self.upper = np.asarray(arm.joint_limits["upper"], dtype=float)
+
+    def nudge(self, axis, delta):
+        unit = np.zeros(3)
+        unit[axis] = delta
+        self.target_pos += self.mirror @ unit
+
+    def turn(self, axis, delta):
+        step = self.mirror @ axis_matrix(axis, delta) @ self.mirror
+        self.target_rot = step @ self.target_rot
+
+    def step(self):
+        """一周期：位姿误差 → 任务速度 → 零空间锁臂角 → 关节 PD 下发。"""
+        arm = self.arm
+        joint = np.asarray(arm.get_current_pos(), dtype=float)
+        joint_vel = np.asarray(arm.get_current_vel(), dtype=float)
+        if self.relock:
+            self.lock = joint.copy()
+            self.relock = False
+
+        fk = arm.forward_kinematics(joint)
+        pos_error = self.target_pos - np.asarray(fk["position"], dtype=float)
+        rot_error = R.from_matrix(self.target_rot @ np.asarray(fk["rotation"]).T).as_rotvec()
+
+        twist = np.clip(K_TASK * np.concatenate([pos_error, rot_error]),
+                        -TWIST_LIMIT, TWIST_LIMIT)
+        jacobian = arm.get_jacobian(joint)
+        jacobian_pinv = T701HT.compute_damped_pseudoinverse(jacobian, damping=DAMPING)
+        q_dot = jacobian_pinv @ twist
+
+        if not self.relock:  # 零空间只在不重锁时拉回姿态
+            projector = np.eye(arm.motor_count) - jacobian_pinv @ jacobian
+            q_dot += projector @ (K_NULL * (self.lock - joint) - D_NULL * joint_vel)
+        q_dot = np.clip(q_dot, -MAX_JOINT_VEL, MAX_JOINT_VEL)
+
+        self.q_des = np.clip(joint + q_dot * DT, self.lower, self.upper)
+        gravity = gravity_torque(arm, joint)
+        arm.pos_vel_tqe_kp_kd(self.q_des, q_dot, gravity, KP_PD, KD_PD)
+        return float(np.linalg.norm(pos_error)), float(np.linalg.norm(rot_error))
+
+    def show(self):
+        return (f"目标[{self.target_pos[0]:+.3f},{self.target_pos[1]:+.3f},{self.target_pos[2]:+.3f}] "
+                f"|q_q0|={np.linalg.norm(self.lock - self.q_des):.3f}")
+
+    def stop(self):
+        joint = np.asarray(self.arm.get_current_pos(), dtype=float)
+        gravity = gravity_torque(self.arm, joint)
+        self.arm.pos_vel_tqe_kp_kd(joint, [0.0] * self.arm.motor_count, gravity,
+                                   [0.0] * self.arm.motor_count, KD_PD)
 
 
-def on_release(key):
+def on_press(key, arms):
     global running
     if key == keyboard.Key.esc:
         running = False
-        print("\n检测到 ESC，准备退出 / ESC pressed. Exiting...")
         return False
+    char = getattr(key, "char", None)
+    if not char:
+        return None
+    char = char.lower()
+    if char == "r":  # 重新锁定当前臂角
+        for arm in arms.values():
+            arm.relock = True
+        print("\n已重新锁定当前臂角")
+        return None
+    if char not in KEY_MAP:
+        return None
+    kind, axis, sign = KEY_MAP[char]
+    for arm in arms.values():
+        if kind == "pos":
+            arm.nudge(axis, POS_STEP * sign)
+        else:
+            arm.turn(axis, ROT_STEP * sign)
+    return None
 
 
-@return_home_on_exit(control_mode="mit", kp=[25.,35.,40.,20.,10.,8.,8.], kd=[2.5,3.5,4.,2.,1.,.8,.8])
 def main():
-    global arm_states, running, target_changed, relock_requested
-    running = True
-    target_changed = False
-    relock_requested = False
-    arm_states = []
-    listener = None
-    kp_pd = [25.0, 35.0, 40.0, 20.0, 10.0, 8.0, 8.0]
-    kd_pd = [2.5, 3.5, 4.0, 2.0, 1.0, 0.8, 0.8]
-    try:
-        arm_states = create_arm_states(T701HT, SCRIPT_DIR)
-        move_selected_joints(
-            arm_states,
-            safe_targets(arm_states),
-            "移动到 VR 初始姿态 / Moving to the initial VR pose",
-            control_mode="mit", kp=kp_pd, kd=kd_pd,
-        )
-        for state in arm_states:
-            robot = state["robot"]
-            q = np.asarray(robot.get_current_pos(), dtype=float)
-            fk = robot.forward_kinematics(q)
-            state["target_position"] = np.asarray(fk["position"], dtype=float)
-            state["target_rotation"] = np.asarray(fk["rotation"], dtype=float)
-            state["lock_posture"] = q.copy()
+    global running
+    choice = input("选择臂（1=左 2=右 3=双臂）：").strip()
+    mode = {"1": "left", "2": "right", "3": "both"}.get(choice)
+    if mode is None:
+        raise SystemExit("无效输入")
 
-        print("\nW/S:X A/D:Y Q/E:Z 1/2:Rx 3/4:Ry 5/6:Rz R:重锁/Re-lock ESC:退出/Exit")
-        listener = keyboard.Listener(on_press=on_press, on_release=on_release)
+    with ArmManager(mode) as mgr:
+        mgr.print_summary()
+        mgr.prepare()
+        time.sleep(0.3)
+
+        arms = {side: ArmPD(mgr[side], mode == "both" and side == "right")
+                for side in mgr.sides}
+        print("\nW/S前后 A/D左右 Q/E上下 1~6旋转 R重锁 ESC退出\n")
+
+        listener = keyboard.Listener(on_press=lambda k: on_press(k, arms))
         listener.start()
-
-        task_gain = np.array([8.0, 8.0, 8.0, 7.0, 7.0, 7.0])
-        twist_limit = np.array([0.5, 0.5, 0.5, 2.0, 2.0, 2.0])
-        null_k = np.array([1.5, 2.0, 2.0, 1.2, 0.8, 0.6, 0.6])
-        null_d = np.array([0.15, 0.20, 0.20, 0.12, 0.08, 0.05, 0.05])
-        max_joint_velocity = np.array([1.2, 1.2, 1.2, 1.2, 1.8, 1.8, 1.8])
-        last_print = time.monotonic() - 1.0
-        while running:
-            summaries = []
-            for state in arm_states:
-                robot = state["robot"]
-                q = np.asarray(robot.get_current_pos(), dtype=float)
-                q_dot = np.asarray(robot.get_current_vel(), dtype=float)
-                if relock_requested:
-                    state["lock_posture"] = q.copy()
-
-                fk = robot.forward_kinematics(q)
-                current_position = np.asarray(fk["position"], dtype=float)
-                current_rotation = np.asarray(fk["rotation"], dtype=float)
-                position_error = state["target_position"] - current_position
-                rotation_error = Rotation.from_matrix(
-                    state["target_rotation"] @ current_rotation.T
-                ).as_rotvec()
-                desired_twist = np.clip(
-                    task_gain * np.concatenate([position_error, rotation_error]),
-                    -twist_limit,
-                    twist_limit,
-                )
-                jacobian = robot.get_jacobian(q)
-                jacobian_pinv = T701HT.compute_damped_pseudoinverse(
-                    jacobian,
-                    damping=0.03,
-                )
-                q_dot_task = jacobian_pinv @ desired_twist
-                null_projector = np.eye(robot.motor_count) - jacobian_pinv @ jacobian
-                q_dot_null = null_k * (state["lock_posture"] - q) - null_d * q_dot
-                q_dot_command = q_dot_task + null_projector @ q_dot_null
-                q_dot_command = np.clip(
-                    q_dot_command,
-                    -max_joint_velocity,
-                    max_joint_velocity,
-                )
-                q_desired = np.clip(
-                    q + q_dot_command * 0.01,
-                    np.asarray(robot.joint_limits["lower"]),
-                    np.asarray(robot.joint_limits["upper"]),
-                )
-                gravity = np.asarray(robot.get_Gravity(q), dtype=float)
-                robot.pos_vel_tqe_kp_kd(
-                    q_desired,
-                    q_dot_command,
-                    gravity,
-                    kp_pd,
-                    kd_pd,
-                )
-                summaries.append(
-                    f"{state['label']} | 位置误差 / ep={np.linalg.norm(position_error):.4f} "
-                    f"零空间误差 / null={np.linalg.norm(state['lock_posture'] - q):.4f}"
-                )
-
-            if relock_requested:
-                print("\n已重新锁定所选机械臂当前臂角 / Re-locked the current arm angles for the selected arms")
-                relock_requested = False
-            if target_changed:
-                target_changed = False
-            now = time.monotonic()
-            if now - last_print >= 0.2:
-                print("\r" + " | ".join(summaries), end="")
-                last_print = now
-            time.sleep(0.01)
-    except KeyboardInterrupt:
-        print("\n程序被中断 / Program interrupted")
-    finally:
-        if listener is not None:
+        try:
+            while running:
+                line = []
+                for side, arm in arms.items():
+                    pos_err, rot_err = arm.step()
+                    line.append(f"{side}: {arm.show()} ep={pos_err:.4f} er={rot_err:.4f}")
+                print("\r" + " | ".join(line), end="")
+                time.sleep(DT)
+        finally:
             listener.stop()
+            for side, arm in arms.items():
+                arm.stop()
+                print(f"\n{side} 已停止")
+            mgr.finish()
+            for side in mgr.sides:
+                print(f"{side} 当前关节: {np.round(mgr[side].get_current_pos(), 3).tolist()}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n用户中断")

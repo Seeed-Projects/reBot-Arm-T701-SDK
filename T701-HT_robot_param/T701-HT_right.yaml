@@ -8,32 +8,36 @@ robot:
   gripper_limits:
     lower: -0.2
     upper: 2.2
+  gripper_installed: true
+
   max_torque: [60.0, 60.0, 36.0, 36.0, 10.0, 21.0, 10.0]
-  velocity_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  velocity_limits: [1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6]
   acceleration_limits: [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
 
 urdf:
   file_path: "../T701-HT_URDF/urdf/T701-HT.urdf"
   base_link: "base_link"
-  end_effector_link: "r_joint7_link"
+  end_effector_link: "r_link7"
 
 kinematics:
   joint_names:
-    - "A_r_joint1_link"
-    - "A_r_joint2_link"
-    - "A_r_joint3_link"
-    - "A_r_joint4_link"
-    - "A_r_joint5_link"
-    - "A_r_joint6_link"
-    - "A_r_joint7_link"
-  # 电机坐标 -> Origami 导出关节坐标；保持现有物理电机零点和方向。
-  joint_signs: [-1, -1, -1, -1, -1, -1, -1]
+    - "r_joint1"
+    - "r_joint2"
+    - "r_joint3"
+    - "r_joint4"
+    - "r_joint5"
+    - "r_joint6"
+    - "r_joint7"
+  # URDF 关节角 = 电机角 × joint_signs，模型力矩同样乘此符号转回电机坐标
+  joint_signs: [1, -1, -1, 1, -1, -1, 1]
 
 control:
   default_velocity: 0.5
   default_max_torque: 10.0
   position_tolerance: 0.01
   timeout: 10.0
+  kp: [30.0, 50.0, 60.0, 25.0, 15.0, 10.0, 10.0]
+  kd: [3.0, 5.0, 6.0, 2.5, 1.5, 1.0, 1.0]
 
 moveit_cartesian:
   eef_step: 0.002
