@@ -24,6 +24,8 @@ python -I -m pip install --no-index --find-links=motor_whl hightorque_robot==6.1
 python -I -m pip install -r requirements.txt
 ```
 
+OpenArm 随附的[驱动源码](hightorque_robot-v6/)标注版本为 **6.0.3**，仅供参考，请在独立环境中编译。T701-HT SDK 0.0.2 运行时需要 [motor_whl/](motor_whl/) 中的 **6.1.1** 安装包。
+
 验证依赖和 URDF 模型（无需连接机械臂）。
 
 ```bash

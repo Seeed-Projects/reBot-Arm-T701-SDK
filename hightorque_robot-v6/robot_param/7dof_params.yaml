@@ -1,0 +1,61 @@
+robot:
+  robot_name: "Single_Motor"
+  canport_num: 1
+  canport:
+    canport_1:
+      canport_id: 1
+      motor_num: 7
+      motor:
+        motor_1:
+          id: 1
+          name: "L_low_foot"
+        motor_2:
+          id: 2
+          name: "L_low_foot"
+        motor_3:
+          id: 3
+          name: "L_low_foot"
+        motor_4:
+          id: 4
+          name: "L_low_foot"
+        motor_5:
+          id: 5
+          name: "L_low_foot"
+        motor_6:
+          id: 6
+          name: "L_low_foot"
+        motor_7:
+          id: 7
+          name: "L_low_foot"
+        # motor_8:
+        #   id: 8
+        #   name: "L_low_foot"
+    # canport_2:
+    #   canport_id: 2
+    #   motor_num: 7
+    #   motor:
+    #     motor_1:
+    #       id: 1
+    #       name: "L_low_foot"
+    #     motor_2:
+    #       id: 2
+    #       name: "L_low_foot"
+    #     motor_3:
+    #       id: 3
+    #       name: "L_low_foot"
+    #     motor_4:
+    #       id: 4
+    #       name: "L_low_foot"
+    #     motor_5:
+    #       id: 5
+    #       name: "L_low_foot"
+    #     motor_6:
+    #       id: 6
+    #       name: "L_low_foot"
+    #     motor_7:
+    #       id: 7
+    #       name: "L_low_foot"
+
+
+
+

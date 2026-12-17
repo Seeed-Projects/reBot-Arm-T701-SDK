@@ -24,6 +24,8 @@ python -I -m pip install --no-index --find-links=motor_whl hightorque_robot==6.1
 python -I -m pip install -r requirements.txt
 ```
 
+The [driver source](hightorque_robot-v6/) bundled with OpenArm declares version **6.0.3**. Build it in a separate environment for reference. T701-HT SDK 0.0.2 requires the **6.1.1** wheel from [motor_whl/](motor_whl/).
+
 Check the dependencies and URDF model. You can run this check with the arms disconnected.
 
 ```bash
