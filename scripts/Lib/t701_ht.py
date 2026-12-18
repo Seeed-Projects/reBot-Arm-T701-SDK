@@ -1,7 +1,10 @@
 import time
+import sys
 import os
+import copy
 import tempfile
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 import yaml
 import numpy as np
 import pinocchio as pin
@@ -9,18 +12,16 @@ from scipy.spatial.transform import Rotation as R
 from scipy.interpolate import CubicSpline
 
 try:
-    from hightorque_robot import Robot, __version__ as driver_version
-    if driver_version != "6.1.1":
-        raise ImportError(f"T701-HT SDK requires hightorque_robot 6.1.1, got {driver_version}")
-except ImportError as exc:
-    raise ImportError("请安装 hightorque_robot 6.1.1 / Run python -m pip install --no-index "
-                      "--find-links=motor_whl hightorque_robot==6.1.1") from exc
+    from hightorque_robot import Robot
+except ImportError as e:
+    print("请确保已安装hightorque_robot whl包")
+    print("安装方法: pip install hightorque_robot-*.whl")
+    sys.exit(1)
 
 #######################
-# T701-HT 机械臂控制类
+#T701-HT 机械臂控制类
 #######################
-class T701HT(Robot):
-    """T701-HT. Public joint vectors use motor coordinates, including IK results."""
+class T701HT(Robot):  # 继承自htr.Robot
     #######################
     # 初始化相关
     #######################
@@ -48,14 +49,12 @@ class T701HT(Robot):
         self.config_dir = os.path.dirname(os.path.abspath(config_path))
 
         # 加载基础配置参数（不依赖电机数量）
-        self._load_joint_limits()
-        self._load_gripper_limits()
-        if self.joint_limits is None or self.gripper_limits is None:
-            raise ValueError("Missing joint or gripper limits")
+        self._load_joint_limits()#关节的上下限
+        self._load_gripper_limits()#夹爪的上下限
 
-        self.gripper_installed = self.config['robot']['gripper_installed']
-        if self.gripper_installed is not True:
-            raise ValueError("T701-HT SDK requires the seven-axis model with gripper")
+        self.gripper_installed = self.config['robot']['gripper_installed']# 55 行：读开关
+        if not isinstance(self.gripper_installed, bool):# 56 行：必须是真正的 bool
+            raise ValueError('robot.gripper_installed 必须为布尔值')# 57 行：否则拒绝启动
 
 
         # 先从 URDF 确定关节链和数量，再校验参数并连接电机。
@@ -67,13 +66,7 @@ class T701HT(Robot):
             sdk_config_path = self._prepare_sdk_config(config_path, directory)
             super().__init__(sdk_config_path)
         self.Motors = self.motors
-        try:
-            self._init_motors()
-        except Exception:
-            self.set_brake()
-            raise
-        self._last_sample = [None] * self.motor_count
-        self._last_update = np.zeros(self.motor_count)
+        self._init_motors()
 
     def _init_member_variables(self):
         """初始化成员变量"""
@@ -99,13 +92,11 @@ class T701HT(Robot):
                 print(f"配置文件加载成功: {config_path}")
         except Exception as e:
             print(f"配置文件加载失败: {e}")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         # 电机坐标 ↔ URDF 关节角的换算符号（动力学结果是 URDF 空间，
         # 下发给电机前需乘此符号）
         self.joint_signs = np.asarray(
             self.config['kinematics']['joint_signs'], dtype=float)
-        if self.joint_signs.shape != (7,) or not np.isin(self.joint_signs, (-1, 1)).all():
-            raise ValueError("joint_signs 必须包含 7 个 ±1")
 
     def _load_joint_limits(self):
         """从配置文件加载关节限位"""
@@ -136,7 +127,7 @@ class T701HT(Robot):
             print(f"夹爪限位加载失败: {e}")
 
     def _prepare_sdk_config(self, config_path, directory):
-        """核对电机排列并生成 V6 的入口配置。"""
+        """为底层 SDK 生成与夹爪开关一致的临时配置。"""
         param_path = self.config['robot']['param_file']
         if not os.path.isabs(param_path):
             param_path = os.path.join(self.config_dir, param_path)
@@ -145,18 +136,47 @@ class T701HT(Robot):
         with open(param_path, 'r', encoding='utf-8') as stream:
             motor_config = yaml.safe_load(stream)
 
-        ports = motor_config["robot"]["canport"]
-        if len(ports) != 1:
-            raise ValueError("Expected one CAN port per arm")
-        port = next(iter(ports.values()))
-        ids = [motor["id"] for motor in port["motor"].values()]
-        if ids != list(range(1, 9)) or port["motor_num"] != 8:
-            raise ValueError("Expected joint motor IDs 1–7 and gripper ID 8")
-        if port["canport_id"] != (1 if self.joint_names[0].startswith("l_") else 2):
-            raise ValueError("CAN port does not match arm (left=1, right=2)")
-        self.total_motor_count = len(ids)
-        # The V6 native parser expects a top-level absolute param_file path.
-        sdk_config = {"param_file": os.path.abspath(param_path)}
+        # 电机名称仅用于显示。按 YAML 中端口、电机的书写顺序展开，
+        # 前 N 个对应 joint_names 的顺序，额外的最后一个为夹爪。
+        joint_names = self.joint_names 
+        if not joint_names or len(set(joint_names)) != len(joint_names):
+            raise ValueError('kinematics.joint_names 必须非空且不能重复')
+        joint_count = len(joint_names)
+        ports = motor_config['robot']['canport']
+        entries = [
+            (port, key)
+            for port in ports.values()
+            for key in port['motor']
+        ]
+        allowed_counts = (
+            (joint_count + 1,) if self.gripper_installed
+            else (joint_count, joint_count + 1)
+        )
+        if len(entries) not in allowed_counts:
+            raise ValueError(
+                f'电机数量与关节/夹爪配置不一致：关节数 {joint_count}，'
+                f'允许电机数 {allowed_counts}，实际 {len(entries)}；'
+                '前 N 个为关节，额外的最后一个为夹爪'
+            )
+        if not self.gripper_installed and len(entries) == joint_count + 1:
+            port, key = entries[-1]
+            del port['motor'][key]
+
+        for key, port in list(ports.items()):
+            if not port['motor']:
+                del ports[key]
+                continue
+            port['motor_num'] = len(port['motor'])
+            for motor in port['motor'].values():
+                # 底层解析器仍要求 name 字段，未填写时提供空显示名称。
+                motor.setdefault('name', '')
+        motor_config['robot']['canport_num'] = len(ports)
+        self.total_motor_count = joint_count + int(self.gripper_installed)
+        motor_config_copy = os.path.join(directory, 'motors.yaml')
+        with open(motor_config_copy, 'w', encoding='utf-8') as stream:
+            yaml.safe_dump(motor_config, stream, sort_keys=False)
+
+        sdk_config = {'param_file': motor_config_copy}
         sdk_config_copy = os.path.join(directory, 'robot.yaml')
         with open(sdk_config_copy, 'w', encoding='utf-8') as stream:
             yaml.safe_dump(sdk_config, stream, sort_keys=False)
@@ -165,7 +185,7 @@ class T701HT(Robot):
     def _init_motors(self):
         """初始化电机并打印电机信息"""
         configured_motors = list(self.Motors)
-        joint_names = self.joint_names
+        joint_names = self.joint_names 
         self.motor_count = len(joint_names)
         expected_count = self.motor_count + int(self.gripper_installed)
         if len(configured_motors) != expected_count:
@@ -211,7 +231,7 @@ class T701HT(Robot):
             if state is None or state.fw_version.data32 == 0:
                 offline_joints.append(name)
         if offline_joints:
-            raise RuntimeError(f'机械臂关节未连接: {offline_joints}')
+            print(f'警告: 机械臂关节未连接: {offline_joints}')
 
         print("初始化机械臂...")
         print(
@@ -247,46 +267,47 @@ class T701HT(Robot):
         if offline_motors:
             raise RuntimeError(
                 f'配置中存在未连接的电机 {offline_motors}，已取消置零。'
-                '请检查夹爪及各关节连接。'
+                '若实机未安装夹爪，请在 YAML 设置 '
+                'robot.gripper_installed: false 后重新启动。'
             )
         return super().motor_zero_pos_reset()
 
-
+    
     def _load_motor_parameters(self):
         """从配置文件加载电机相关参数（最大力矩、速度限幅、加速度限制）"""
         # 加载最大力矩
         if 'robot' not in self.config or 'max_torque' not in self.config['robot']:
             print("错误: 配置文件中缺少 robot.max_torque 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
 
         self.max_torque = np.array(self.config['robot']['max_torque'])
         if len(self.max_torque) != self.motor_count:
             print(f"错误: max_torque 长度 ({len(self.max_torque)}) 与电机数量 ({self.motor_count}) 不匹配")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         print(f"最大力矩加载成功: {self.max_torque.tolist()}")
 
         # 加载速度限幅
         if 'robot' not in self.config or 'velocity_limits' not in self.config['robot']:
             print("错误: 配置文件中缺少 robot.velocity_limits 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
 
         self.velocity_limits = np.array(self.config['robot']['velocity_limits'])
         if len(self.velocity_limits) != self.motor_count:
             print(f"错误: velocity_limits 长度 ({len(self.velocity_limits)}) 与电机数量 ({self.motor_count}) 不匹配")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         print(f"速度限幅加载成功: {self.velocity_limits.tolist()}")
 
         # 加载加速度限制
         if 'robot' not in self.config or 'acceleration_limits' not in self.config['robot']:
             print("错误: 配置文件中缺少 robot.acceleration_limits 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
 
         self.acceleration_limits = np.array(self.config['robot']['acceleration_limits'])
         if len(self.acceleration_limits) != self.motor_count:
             print(f"错误: acceleration_limits 长度 ({len(self.acceleration_limits)}) 与电机数量 ({self.motor_count}) 不匹配")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         print(f"加速度限制加载成功: {self.acceleration_limits.tolist()}")
-        # 加载关节控制增益
+         # 加载关节控制增益
         for name in ('kp', 'kd'):
             values = np.asarray(self.config['control'][name], dtype=float)
             if (
@@ -303,50 +324,179 @@ class T701HT(Robot):
         """从配置文件加载 MoveIt 笛卡尔控制器参数"""
         if 'moveit_cartesian' not in self.config:
             print("错误: 配置文件中缺少 moveit_cartesian 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
 
         moveit_config = self.config['moveit_cartesian']
 
         # 加载 eef_step
         if 'eef_step' not in moveit_config:
             print("错误: 配置文件中缺少 moveit_cartesian.eef_step 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         self.eef_step = moveit_config['eef_step']
 
         # 加载 jump_threshold
         if 'jump_threshold' not in moveit_config:
             print("错误: 配置文件中缺少 moveit_cartesian.jump_threshold 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         self.jump_threshold = moveit_config['jump_threshold']
 
         # 加载 resample_dt
         if 'resample_dt' not in moveit_config:
             print("错误: 配置文件中缺少 moveit_cartesian.resample_dt 参数")
-            raise ValueError("Invalid T701-HT configuration")
+            sys.exit(1)
         self.resample_dt = moveit_config['resample_dt']
 
         print(f"MoveIt笛卡尔参数加载成功: eef_step={self.eef_step}m, "
               f"jump_threshold={self.jump_threshold}rad, resample_dt={self.resample_dt}s")
 
 
+#####################################################################################################################################
     def _load_urdf_model(self):
-        urdf = self.config["urdf"]
-        path = os.path.normpath(os.path.join(self.config_dir, urdf["file_path"]))
-        self.model = pin.buildModelFromUrdf(path)
-        self.data = self.model.createData()
-        self.joint_names = self.config["kinematics"]["joint_names"]
-        self.motor_count = len(self.joint_names)
-        if self.motor_count != 7 or len(set(self.joint_names)) != 7:
-            raise ValueError("Expected seven unique arm joints")
-        for name in self.joint_names:
-            if not self.model.existJointName(name):
-                raise ValueError(f"Unknown URDF joint: {name}")
-        self.joint_ids = [self.model.getJointId(n) for n in self.joint_names]
-        tcp = urdf["end_effector_link"]
-        if not self.model.existFrame(tcp):
-            raise ValueError(f"Unknown TCP frame: {tcp}")
-        self.end_effector_frame_id = self.model.getFrameId(tcp)
+        """加载URDF模型用于运动学计算"""
+        try:
+            # 获取URDF文件路径（相对于配置文件的路径）
+            urdf_relative_path = self.config['urdf']['file_path']
 
+            # 计算URDF的绝对路径（相对于配置文件所在目录）
+            config_dir = getattr(self, "config_dir", os.path.dirname(os.path.abspath(__file__)))
+            urdf_path = os.path.normpath(os.path.join(config_dir, urdf_relative_path))
+
+            # 未安装夹爪时，不能只停用夹爪电机。end_effector_link
+            # 及其后代的质量也必须从 Pinocchio 模型移除，否则重力
+            # 补偿仍会把虚构的夹爪质量计算进去。
+            model_urdf_path = urdf_path
+            temporary_urdf = None
+            if not self.gripper_installed:
+                temporary_urdf = tempfile.TemporaryDirectory(
+                     prefix='t701-ht-urdf-'
+                )
+                model_urdf_path = self._create_urdf_without_gripper(
+                    urdf_path, temporary_urdf.name
+                )
+
+            try:
+                self.model = pin.buildModelFromUrdf(model_urdf_path)
+            finally:
+                if temporary_urdf is not None:
+                    temporary_urdf.cleanup()
+            self.data = self.model.createData()
+
+            # 获取关节信息
+            self.joint_names = self.config['kinematics']['joint_names']
+            if not self.gripper_installed and len(self.joint_names) > 1:
+                # 无夹爪时 URDF 裁掉了最后一节，关节列表也要同步去掉最后一个
+                self.joint_names = self.joint_names[:-1]
+
+            if not self.joint_names or len(set(self.joint_names)) != len(self.joint_names):
+                raise ValueError('kinematics.joint_names 必须非空且不能重复')
+            missing_names = [
+                name for name in self.joint_names
+                if not self.model.existJointName(name)
+            ]
+            if missing_names:
+                raise ValueError(f'运动学关节未在 URDF 中找到: {missing_names}')
+            self.joint_ids = [
+                self.model.getJointId(name) for name in self.joint_names
+            ]
+            self.motor_count = len(self.joint_names) 
+            print(f"URDF加载成功: {urdf_path}")
+            if not self.gripper_installed:
+                print("动力学模型: 已排除 end_effector_link 及其后代质量")
+            print(f"模型包含 {self.model.njoints - 1} 个关节（不含base）")
+            print(f"配置关节数: {len(self.joint_ids)}")
+
+            # 获取末端执行器 frame ID
+            if self.gripper_installed:
+                end_effector_link = self.config['urdf']['end_effector_link']
+            else:
+                end_effector_link = self.config['urdf'].get(
+                    'end_effector_link_without_gripper'
+                )
+                if end_effector_link is None:
+                    with_link = self.config['urdf']['end_effector_link']
+                    if with_link and with_link[-1].isdigit():
+                        end_effector_link = (
+                            with_link[:-1] + str(int(with_link[-1]) - 1)
+                        )
+                    else:
+                        raise ValueError(
+                            "无法从 end_effector_link 推导无夹爪末端 frame，"
+                            "请在 urdf.end_effector_link_without_gripper 中显式配置"
+                        )
+                    
+            if self.model.existFrame(end_effector_link):
+                self.end_effector_frame_id = self.model.getFrameId(end_effector_link)
+                print(f"末端执行器frame: {end_effector_link} (ID: {self.end_effector_frame_id})")
+            else:
+                print(f"警告: 末端执行器frame '{end_effector_link}' 未找到，回退到最后一个关节")
+                self.end_effector_frame_id = self.model.getFrameId(self.joint_names[-1])
+        except Exception as e:
+            raise RuntimeError(f"URDF加载失败: {e}") from e
+
+    def _create_urdf_without_gripper(self, urdf_path, directory):
+        """删除 end_effector_link 本身及其全部后代。"""
+        tree = ET.parse(urdf_path)
+        root = tree.getroot()
+
+        with_gripper_link = self.config['urdf']['end_effector_link']
+
+        without_gripper_link = self.config['urdf'].get(
+            'end_effector_link_without_gripper'
+        )
+        if without_gripper_link is None:
+            # 从 end_effector_link 推导：l_link7 -> l_link6，r_link7 -> r_link6
+            if with_gripper_link and with_gripper_link[-1].isdigit():
+                without_gripper_link = (
+                    with_gripper_link[:-1] + str(int(with_gripper_link[-1]) - 1)
+                )
+            else:
+                raise ValueError(
+                    "无法从 end_effector_link 推导无夹爪末端连杆，" "请在 urdf.end_effector_link_without_gripper 中显式配置"
+                )
+
+        link_names = {
+            element.get('name') for element in root.findall('link')
+        }
+        if without_gripper_link not in link_names:
+            raise ValueError(
+                f"URDF 中不存在无夹爪末端连杆 '{without_gripper_link}'"
+            )
+
+        joints = list(root.findall('joint'))
+        # 以配置的 end_effector_link 为裁剪起点。相机等挂在其父连杆
+        # 上的并列分支不会被删除。裁剪起点已经被用户手动删除时，仍
+        # 清理引用该名称的残留 joint 及其后代。
+        removed_links = {with_gripper_link}
+        changed = True
+        while changed:
+            changed = False
+            for joint in joints:
+                parent = joint.find('parent')
+                child = joint.find('child')
+                if parent is None or child is None:
+                    continue
+                if (
+                    parent.get('link') in removed_links
+                    and child.get('link') not in removed_links
+                ):
+                    removed_links.add(child.get('link'))
+                    changed = True
+
+        for joint in joints:
+            child = joint.find('child')
+            if child is not None and child.get('link') in removed_links:
+                root.remove(joint)
+        for link in list(root.findall('link')):
+            if link.get('name') in removed_links:
+                root.remove(link)
+
+        output_path = os.path.join(directory, 'robot_without_gripper.urdf')
+        tree.write(output_path, encoding='utf-8', xml_declaration=True)
+        return output_path
+
+    #######################
+    # 状态获取方法
+    #######################
     def send_get_motor_state_cmd(self):
         self.request_motor_state()
 
@@ -354,25 +504,30 @@ class T701HT(Robot):
     # 动力学辅助：本臂只有 7 个关节，而 URDF 是双臂 18 自由度模型，
     # 必须把 7 维关节量填到模型对应的位置，其余关节保持 0。
     #######################
-    def _model_vector(self, values):
-        """Joint signs are their own inverse. Convert at the model boundary only."""
-        values = np.asarray(values, dtype=float)
-        if values.shape != (self.motor_count,) or not np.isfinite(values).all():
-            raise ValueError("Expected a finite seven-joint vector")
-        return self.joint_signs * values
-
     def _q_full(self, q):
+        """7 维关节角 → 模型 nq 维向量。"""
         full = np.zeros(self.model.nq)
-        full[[self.model.joints[j].idx_q for j in self.joint_ids]] = self._model_vector(q)
+        q = np.asarray(q)
+        for i, name in enumerate(self.joint_names):
+            if i < len(q):
+                jid = self.model.getJointId(name)
+                full[self.model.joints[jid].idx_q] = q[i]
         return full
 
     def _v_full(self, v):
+        """7 维关节速度/加速度 → 模型 nv 维向量。"""
         full = np.zeros(self.model.nv)
-        full[self._idx_v()] = self._model_vector(v)
+        v = np.asarray(v)
+        for i, name in enumerate(self.joint_names):
+            if i < len(v):
+                jid = self.model.getJointId(name)
+                full[self.model.joints[jid].idx_v] = v[i]
         return full
 
     def _idx_v(self):
-        return [self.model.joints[j].idx_v for j in self.joint_ids]
+        """本臂各关节在模型中的速度索引。"""
+        return [self.model.joints[self.model.getJointId(n)].idx_v
+                for n in self.joint_names]
 
     def get_current_state(self):
         """获取当前关节状态"""
@@ -382,38 +537,36 @@ class T701HT(Robot):
             state.append(motor_state)
         return state
 
-    def _read_joint_feedback(self, field):
-        # V6 exposes the receive counter, not the C++ steady_clock timestamp.
-        now = time.monotonic()
-        result = np.empty(self.motor_count)
-        for i, state in enumerate(self.get_current_state()):
-            if state is None or state.fault or state.position == 999.0:
-                raise RuntimeError(f"J{i + 1}: 无有效反馈或电机故障 / Invalid motor feedback")
-            if state.num != self._last_sample[i]:
-                self._last_sample[i] = state.num
-                self._last_update[i] = now
-            if now - self._last_update[i] > 0.5:
-                raise RuntimeError(f"J{i + 1}: 反馈过期 / Stale feedback")
-            result[i] = getattr(state, field)
-        if not np.all(np.isfinite(result)):
-            raise RuntimeError(f"Non-finite {field} feedback")
-        return result
-
     def get_current_pos(self):
-        return self._read_joint_feedback("position")
+        """获取当前关节角度，返回np.ndarray"""
+        joint_angles = np.zeros(self.motor_count)
+        for i in range(self.motor_count):
+            state = self.Motors[i].get_motor_state()
+            joint_angles[i] = state.position
+        return joint_angles
 
     def get_current_vel(self):
-        return self._read_joint_feedback("velocity")
+        """获取当前关节速度，返回np.ndarray"""
+        joint_velocities = np.zeros(self.motor_count)
+        for i in range(self.motor_count):
+            state = self.Motors[i].get_motor_state()
+            joint_velocities[i] = state.velocity
+        return joint_velocities
 
     def get_current_torque(self):
-        return self._read_joint_feedback("torque")
+        """获取当前关节力矩，返回np.ndarray"""
+        joint_torques = np.zeros(self.motor_count)
+        for i in range(self.motor_count):
+            state = self.Motors[i].get_motor_state()
+            joint_torques[i] = state.torque
+        return joint_torques
 
     def get_current_state_gripper(self):
         """获取夹爪状态；无夹爪时返回 available=False 的零值状态。"""
         if not self.has_gripper:
             return self._absent_gripper_state
         return self.gripper_motor.get_motor_state()
-
+    
     def get_current_pos_gripper(self):
         """获取当前夹爪位置"""
         state = self.get_current_state_gripper()
@@ -423,7 +576,7 @@ class T701HT(Robot):
         """获取当前夹爪速度"""
         state = self.get_current_state_gripper()
         return state.velocity
-
+    
     def get_current_torque_gripper(self):
         """获取当前夹爪力矩"""
         state = self.get_current_state_gripper()
@@ -457,8 +610,6 @@ class T701HT(Robot):
             max_tqu = np.asarray(max_tqu)
 
         # 检查关节数量（除了夹爪电机）
-        if not np.isfinite([pos, vel, max_tqu]).all():
-            raise ValueError("Non-finite position/velocity command")
         if not (len(pos) == len(vel) == len(max_tqu) == self.motor_count):
             raise ValueError(f"关节参数长度必须为{self.motor_count}")
         # 转换为numpy数组
@@ -491,7 +642,7 @@ class T701HT(Robot):
         if iswait:
             return self.wait_for_position(pos, tolerance, timeout)
         return True
-
+    
     def Joint_Vel(self, vel):
         """
         关节速度控制
@@ -508,8 +659,6 @@ class T701HT(Robot):
             速度将被限制在配置文件设定的范围内
         """
         # 参数检查
-        if not np.isfinite(vel).all():
-            raise ValueError("Non-finite velocity command")
         if len(vel) != self.motor_count:
             raise ValueError(f"目标速度长度必须为{self.motor_count}")
 
@@ -554,13 +703,15 @@ class T701HT(Robot):
         self.send()
         return True
 
-    def moveJ(self, pos, duration, max_tqu=None, iswait=False, tolerance=0.1, timeout=15.0):
+    def moveJ(self, pos, duration, max_tqu=None, iswait=False, tolerance=0.1, timeout=15.0,
+              *, min_speed=None):
         """
-        关节空间运动控制（所有关节在指定时间内同步到达目标位置）
+        关节空间运动控制（按指定时间计算各关节速度）
 
         参数:
             pos: 目标位置列表/数组 [joint1, joint2, ..., jointN] (rad)
-            duration: 运动时间（秒），所有关节将在该时间内同时到达目标位置
+            duration: 期望运动时间（秒），触发速度限幅时实际用时可能更长
+            min_speed: 各关节位置指令的速度幅值下限（rad/s），默认不设置，仍受速度上限约束
             max_tqu: 最大力矩列表/数组，如果为 None 则使用配置文件中的默认值
             iswait: 是否等待运动完成
             tolerance: 位置容差（弧度）
@@ -570,9 +721,7 @@ class T701HT(Robot):
             bool: 控制是否成功执行
 
         说明:
-            该函数通过 (目标位置 - 当前位置) / duration 计算每个关节的平均速度，
-            确保所有关节在指定的时间内同时到达目标位置，适用于需要协调运动的场景。
-            类似于工业机器人中的 moveJ 指令。
+            速度取关节角位移的绝对值除以期望时间，方向由目标位置决定。
         """
         # 如果未提供max_tqu，使用配置文件中的默认值
         if max_tqu is None:
@@ -585,7 +734,7 @@ class T701HT(Robot):
             raise ValueError(f"目标位置长度必须为{self.motor_count}")
         if len(max_tqu) != self.motor_count:
             raise ValueError(f"最大力矩长度必须为{self.motor_count}")
-        if duration <= 0:
+        if not np.isfinite(duration) or duration <= 0:
             raise ValueError(f"运动时间必须大于0，当前值: {duration}")
 
         # 转换为numpy数组
@@ -612,24 +761,32 @@ class T701HT(Robot):
         # 获取当前位置
         current_pos = self.get_current_pos()
 
-        # 计算速度: v = (目标位置 - 当前位置) / 时间
-        # 这样可以确保所有关节在duration时间内同时到达目标位置
-        vel = (pos - current_pos) / duration
+        if not np.isfinite(pos).all() or not np.isfinite(current_pos).all() or np.any(current_pos == 999.0):
+            raise ValueError("moveJ 目标位置或关节反馈无效")
+
+        # pos_vel_MAXtqe 使用速度幅值，运动方向由目标位置决定。
+        vel = np.abs(pos - current_pos) / duration
+        if min_speed is not None:
+            min_speed = np.asarray(min_speed, dtype=float)
+            if (min_speed.shape != (self.motor_count,) or not np.isfinite(min_speed).all()
+                    or np.any(min_speed < 0)):
+                raise ValueError(f"min_speed 必须包含 {self.motor_count} 个非负有限值")
+            vel = np.maximum(vel, min_speed)
+        if self.velocity_limits is not None:
+            vel = np.minimum(vel, self.velocity_limits)
 
         # 调用单关节位置速度控制
         return self.Joint_Pos_Vel(pos, vel, max_tqu, iswait, tolerance, timeout)
 
     def set_brake(self, *args):
         """制动并立即发送；无参作用于全部电机，传入 (can_port_id, id) 指定电机。"""
-        super().brake(*args)
+        super().brake(*args) 
         self.send()
 
     def pos_vel_tqe_kp_kd(self, pos, vel, tqe, kp, kd):
         """关节五参数MIT控制模式"""
         # 检查关节数量（除了夹爪电机）
         params = [pos, vel, tqe, kp, kd]
-        if not np.isfinite(params).all():
-            raise ValueError("Non-finite MIT command")
         if not all(len(p) == self.motor_count for p in params):
             raise ValueError(f"关节参数长度必须为{self.motor_count}")
 
@@ -718,7 +875,7 @@ class T701HT(Robot):
         if send:
             self.send()
         return True
-
+    
     def gripper_open(self, pos=1.6, vel=0.5, max_tqu=0.5):
         """打开夹爪"""
         self.gripper_control(pos, vel, max_tqu)
@@ -734,17 +891,19 @@ class T701HT(Robot):
         """检查前关节位置是否到达"""
         all_reached = True
         position_errors = []
-
+        
         self.send_get_motor_state_cmd()
-        current = self.get_current_pos()
+        self.send()
+        # 检查前6个关节
         for i in range(self.motor_count):
-            error = abs(current[i] - target_positions[i])
+            state = self.Motors[i].get_motor_state()
+            error = abs(state.position - target_positions[i])
             position_errors.append(error)
             if error > tolerance:
                 all_reached = False
-
+        
         return all_reached, position_errors
-
+    
     def wait_for_position(self, target_positions, tolerance=0.01, timeout=15.0):
         """等待位置到达"""
         start_time = time.time()
@@ -767,9 +926,15 @@ class T701HT(Robot):
         # 如果未提供关节角度，获取当前角度
         if joint_angles is None:
             joint_angles = self.get_current_pos()
-
-        q = self._q_full(joint_angles)
-
+        
+        # 创建关节配置向量
+        q = np.zeros(self.model.nq)
+        for i, joint_name in enumerate(self.joint_names):
+            if i < len(joint_angles):
+                joint_id = self.model.getJointId(joint_name)
+                idx = self.model.joints[joint_id].idx_q
+                q[idx] = joint_angles[i]
+        
         # 计算正运动学
         pin.forwardKinematics(self.model, self.data, q)
         pin.updateFramePlacements(self.model, self.data)
@@ -778,12 +943,12 @@ class T701HT(Robot):
         eef_transform = self.data.oMf[self.end_effector_frame_id]
         position = eef_transform.translation.copy()
         rotation = eef_transform.rotation.copy()
-
+        
         # 构建4x4变换矩阵
         T = np.eye(4)
         T[:3, :3] = rotation
         T[:3, 3] = position
-
+        
         return {
             'position': position.tolist(),
             'rotation': rotation,
@@ -808,7 +973,12 @@ class T701HT(Robot):
         if joint_angles is None:
             joint_angles = self.get_current_pos()
 
-        q = self._q_full(joint_angles)
+        q = np.zeros(self.model.nq)
+        for i, joint_name in enumerate(self.joint_names):
+            joint_id = self.model.getJointId(joint_name)
+            idx = self.model.joints[joint_id].idx_q
+            q[idx] = joint_angles[i]
+
         pin.forwardKinematics(self.model, self.data, q)
         pin.updateFramePlacements(self.model, self.data)
 
@@ -821,7 +991,7 @@ class T701HT(Robot):
         for i, joint_name in enumerate(self.joint_names):
             jid = self.model.getJointId(joint_name)
             idx = self.model.joints[jid].idx_v
-            J[:, i] = self.joint_signs[i] * J_full[:, idx]
+            J[:, i] = J_full[:, idx]
 
         return J
 
@@ -924,7 +1094,17 @@ class T701HT(Robot):
         target_rotation_matrix = np.array(target_rotation)
         oMdes = pin.SE3(target_rotation_matrix, np.array(target_position))
 
-        q = self._q_full(self.get_current_pos() if init_q is None else init_q)
+        # 初始关节角度
+        if init_q is None:
+            # 无初值时用电机反馈，也要转成 URDF 坐标
+            init_q = self.get_current_pos() * self.joint_signs
+
+        q = np.zeros(self.model.nq)
+        for i, joint_name in enumerate(self.joint_names):
+            if i < len(init_q):
+                joint_id = self.model.getJointId(joint_name)
+                idx = self.model.joints[joint_id].idx_q
+                q[idx] = init_q[i]
 
         # 获取末端执行器 frame ID
         frame_id = self.end_effector_frame_id
@@ -962,7 +1142,7 @@ class T701HT(Robot):
                     jid = self.model.getJointId(joint_name)
                     idx = self.model.joints[jid].idx_q
                     result.append(q[idx])
-                return self._model_vector(result)
+                return np.array(result)
 
             # 计算雅可比矩阵
             J = pin.computeFrameJacobian(self.model, self.data, q, frame_id, pin.LOCAL)
@@ -1418,8 +1598,7 @@ class T701HT(Robot):
         print(f"  ✓ 完成比例: {fraction*100:.1f}%")
 
         if fraction < 0.99:
-            print(f"路径不完整 ({fraction*100:.1f}%)，取消执行")
-            return False
+            print(f"  ⚠ 警告：只完成了 {fraction*100:.1f}% 的路径")
 
         # 3. 时间参数化（MoveIt 的 IterativeParabolicTimeParameterization）
         print(f"\n步骤2: 轨迹时间参数化")
@@ -1471,6 +1650,7 @@ class T701HT(Robot):
         start_time = time.perf_counter()
 
         for i in range(len(joint_trajectory)):
+            loop_start = time.perf_counter()
 
             # 计算当前应该执行的时间点
             target_time = timestamps[i]
@@ -1479,8 +1659,14 @@ class T701HT(Robot):
             while (time.perf_counter() - start_time) < target_time:
                 time.sleep(0.0001)
 
-            # Abort playback on stale feedback or faults, even for preplanned poses.
-            self.get_current_pos()
+            # # 使用 Joint_Pos_Vel 模式发送控制指令
+            # success = self.Joint_Pos_Vel(
+            #     pos=joint_trajectory[i],
+            #     vel=velocities[i],
+            #     max_tqu=max_tqu,
+            #     iswait=False
+            # )
+
             # 使用 MIT 模式发送控制指令
             tqe = np.asarray(self.get_Gravity(joint_trajectory[i]))
             tqe = np.clip(tqe, -np.asarray(max_tqu), np.asarray(max_tqu))
@@ -1506,7 +1692,7 @@ class T701HT(Robot):
         print(f"  ✓ 实际执行时间: {total_time:.3f}s")
 
         return True
-
+    
     #######################
     # 动力学方法
     #######################
@@ -1524,17 +1710,17 @@ class T701HT(Robot):
         """
         if q is None:
             q = self.get_current_pos()
-        q = self._q_full(q)
+        q = np.asarray(q)
 
         original_gravity = self.model.gravity.copy()
         self.model.gravity.linear = np.array([0.0, 0.0, -9.81])
 
         # 7 维 → 模型 nq 维，再只取回本臂关节分量
-        G = pin.computeGeneralizedGravity(self.model, self.data, q)
+        G = pin.computeGeneralizedGravity(self.model, self.data, self._q_full(q))
 
         self.model.gravity.linear = original_gravity.linear
 
-        return self.joint_signs * G[self._idx_v()]
+        return G[self._idx_v()]
 
     def get_Coriolis(self, q=None, v=None):
         """获取科氏力矩阵 C(q,v)，返回np.ndarray（7×7）"""
@@ -1546,7 +1732,7 @@ class T701HT(Robot):
         # 计算科氏力矩阵
         C = pin.computeCoriolisMatrix(self.model, self.data,
                                       self._q_full(q), self._v_full(v))
-        return self.joint_signs[:, None] * C[np.ix_(idx, idx)] * self.joint_signs[None, :]
+        return C[np.ix_(idx, idx)]
 
     def get_Coriolis_vector(self, q=None, v=None):
         """获取科氏力向量 C(q,v)*v（向后兼容），返回np.ndarray（7 维）"""
@@ -1560,7 +1746,7 @@ class T701HT(Robot):
             q = self.get_current_pos()
         idx = self._idx_v()
         M = pin.crba(self.model, self.data, self._q_full(q))
-        return self.joint_signs[:, None] * M[np.ix_(idx, idx)] * self.joint_signs[None, :]
+        return M[np.ix_(idx, idx)]
 
     def get_Inertia_Terms(self, q=None, a=None):
         """获取惯性力矩 M(q)*a，返回np.ndarray（7 维）"""
@@ -1580,8 +1766,8 @@ class T701HT(Robot):
             a = np.zeros(self.motor_count)
         tau = pin.rnea(self.model, self.data,
                        self._q_full(q), self._v_full(v), self._v_full(a))
-        return self.joint_signs * tau[self._idx_v()]
-
+        return tau[self._idx_v()]
+    
     def get_friction_compensation(self, vel=None, Fc=None, Fv=None, vel_threshold=0.01):
         """
         计算摩擦力补偿力矩（库伦摩擦 + 粘性摩擦模型），返回np.ndarray
@@ -1660,7 +1846,7 @@ class T701HT(Robot):
         acc = (dda0 * start_pos + dda1 * end_pos) / (duration * duration)
 
         return pos, vel, acc
-
+    
     @staticmethod
     def septic_interpolation_with_velocity(start_pos, end_pos, start_vel, end_vel, duration, current_time):
         """
@@ -1734,3 +1920,7 @@ class T701HT(Robot):
         """
         rot = R.from_euler('xyz', [roll, pitch, yaw])
         return rot.as_matrix()
+
+
+if __name__ == "__main__":
+    robot = T701HT()

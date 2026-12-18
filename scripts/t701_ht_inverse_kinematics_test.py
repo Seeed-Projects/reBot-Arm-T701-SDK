@@ -14,8 +14,6 @@ from Lib.ArmManager import ArmManager
 
 def verify(side, arm):
     """当前姿态 → FK → IK → 误差。"""
-    arm.send_get_motor_state_cmd()
-    time.sleep(0.05)
     current = arm.get_current_pos()
     fk = arm.forward_kinematics(current)
     if fk is None:

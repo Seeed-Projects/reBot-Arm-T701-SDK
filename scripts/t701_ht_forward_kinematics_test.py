@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """正运动学测试：1=左臂 2=右臂 3=双臂
 
-读当前关节角 → 算末端位置与姿态（rpy）。
+读取当前关节角，打印末端位置、RPY 欧拉角和 4×4 齐次变换矩阵。
 """
 
 import sys
@@ -37,6 +37,8 @@ def show(side, arm):
     p = fk["position"]
     print(f"{side}臂: pos=({p[0]:.4f}, {p[1]:.4f}, {p[2]:.4f}) m, "
           f"rpy=({e[0]:.2f}, {e[1]:.2f}, {e[2]:.2f}) deg")
+    print("齐次变换矩阵 T =")
+    print(np.array2string(fk["transform"], precision=4, floatmode="fixed", suppress_small=True))
 
 
 def main(mgr):

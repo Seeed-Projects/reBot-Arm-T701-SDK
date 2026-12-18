@@ -14,15 +14,18 @@ import numpy as np
 from pynput import keyboard
 from hightorque_robot import QUERY_MODE_FAULT_POS_VEL_TQE
 
+from Lib import T701HT
 from Lib.ArmManager import ArmManager
+from Lib.movel_motion import gravity_torque as motor_gravity
 
 NO_FEEDBACK = 999.0
+
 
 def gravity_torque(arm, q=None):
     q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
     if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
         raise RuntimeError("关节位置反馈无效")
-    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    tau = np.asarray(motor_gravity(arm, q), dtype=float)
     limits = np.asarray(arm.max_torque, dtype=float)
     if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
             or not ((limits > 0) & np.isfinite(limits)).all()):
@@ -50,13 +53,9 @@ running = True
 
 
 def axis_matrix(axis, angle):
-    """绕指定轴旋转的小角度矩阵。"""
-    c, s = np.cos(angle), np.sin(angle)
-    if axis == 0:
-        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-    if axis == 1:
-        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    angles = np.zeros(3)
+    angles[axis] = angle
+    return T701HT.rotation_matrix_from_euler(*angles)
 
 
 class ArmTarget:
@@ -65,7 +64,8 @@ class ArmTarget:
     def __init__(self, arm, mirrored):
         self.arm = arm
         self.mirror = MIRROR if mirrored else np.eye(3)
-        self.joint = np.asarray(arm.get_current_pos(), dtype=float)
+        self.joint = (np.asarray(arm.get_current_pos(), dtype=float)
+                      * arm.joint_signs)
         fk = arm.forward_kinematics(self.joint)
         self.pos = np.asarray(fk["position"], dtype=float)
         self.rot = np.asarray(fk["rotation"], dtype=float)
@@ -96,7 +96,7 @@ class ArmTarget:
                 print("\n逆解无解，继续保持上一关节目标")
             else:
                 joint = np.asarray(candidate, dtype=float)
-        motor = np.asarray(joint, dtype=float)
+        motor = np.asarray(joint, dtype=float) * self.arm.joint_signs
         torque = gravity_torque(self.arm)
         if not self.arm.pos_vel_tqe_kp_kd(
                 motor, [0.0] * self.arm.motor_count, torque, KP, KD):
@@ -108,9 +108,10 @@ class ArmTarget:
 
     def show(self):
         motor_actual = np.asarray(self.arm.get_current_pos(), dtype=float)
-        actual = np.asarray(self.arm.forward_kinematics(motor_actual)["position"])
+        urdf_actual = motor_actual * self.arm.joint_signs
+        actual = np.asarray(self.arm.forward_kinematics(urdf_actual)["position"])
         predicted = np.asarray(self.arm.forward_kinematics(self.joint)["position"])
-        motor_target = self.joint
+        motor_target = self.joint * self.arm.joint_signs
 
         def xyz_mm(value):
             return "[" + ",".join(f"{v:+8.2f}" for v in value * 1000) + "]"
@@ -129,7 +130,7 @@ class ArmTarget:
                 f"相对起点(mm): 目标Δ={xyz_mm(self.pos - self.start_position)} "
                 f"反馈Δ={xyz_mm(actual - self.start_position)}\n"
                 f"电机角(rad): 最近MIT={sent} 反馈={angles(motor_actual)}\n"
-                f"URDF角(rad): 反馈={angles(motor_actual * self.arm.joint_signs)} "
+                f"URDF角(rad): 反馈={angles(urdf_actual)} "
                 f"最大关节跟随误差={np.max(np.abs(motor_target - motor_actual)):.4f} rad\n"
                 f"各关节故障码={faults} 模式原始值={modes}\n"
                 f"力矩(Nm): MIT前馈={sent_torque} 反馈={angles(torque_actual)}")
@@ -155,6 +156,7 @@ def on_press(key, targets):
 
 def main():
     global running
+    running = True
     choice = input("选择臂（1=左 2=右 3=双臂）：").strip()
     mode = {"1": "left", "2": "right", "3": "both"}.get(choice)
     if mode is None:
@@ -162,12 +164,15 @@ def main():
 
     with ArmManager(mode) as mgr:
         mgr.print_summary()
+        if mgr.errors:
+            raise RuntimeError("所选机械臂未全部初始化，已取消启动")
         for arm in mgr:
             arm.set_state_query(QUERY_MODE_FAULT_POS_VEL_TQE)
         mgr.prepare()  # 回零位 → 到初始位置
 
         for side in mgr.sides:
             mgr[side].send_get_motor_state_cmd()
+            mgr[side].send()
         time.sleep(0.2)
 
         # 双臂时右臂镜像；单臂时直接控制
@@ -177,7 +182,7 @@ def main():
             print(f"{side} 起点: {target.show()}")
 
         print("\nW/S前后  A/D左右  Q/E上下  1/2/3/4/5/6旋转  ESC退出\n")
-        print("平移方向固定在 T701-HT base；反馈FK由真实电机角计算，仍需与实物核对。")
+        print("平移方向固定在 T701-HT 基座坐标系；反馈FK由真实电机角计算，仍需与实物核对。")
         listener = keyboard.Listener(on_press=lambda k: on_press(k, targets))
         listener.start()
 
@@ -188,6 +193,7 @@ def main():
                 if now >= next_query:
                     for arm in mgr:
                         arm.send_get_motor_state_cmd()
+                        arm.send()
                     next_query = now + 0.05
                 for target in targets.values():
                     target.apply()

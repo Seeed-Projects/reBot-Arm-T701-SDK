@@ -1,4 +1,4 @@
-# T701-HT 高层库（Lib）的依赖
+# T701-HT 高层库和示例脚本的依赖
 #
 # 说明：
 # - hightorque_robot whl 包只包含底层电机控制 SDK
@@ -9,16 +9,18 @@
 
 # 必需依赖
 pyyaml>=6.0,<7.0      # YAML 配置文件解析（6.0+ 支持 Python 3.12+）
+numpy                 # 关节向量、矩阵及轨迹计算
 pin>=2.6.0            # 机器人动力学库（注意：是 'pin'，不是 'pinocchio'）
 scipy>=1.9.0          # 科学计算库（用于旋转插值等）
 osqp>=1.0.0           # VR 控制的有界速度级 QP 逆运动学
 
+# 键盘与 Quest 串流
+pynput                # 键盘控制示例
+PyQt5                 # Quest 图形界面
+websockets==14.2      # Quest WebSocket 到 UDP 转发
+
 # 注意事项:
 # 1. 先安装 hightorque_robot whl 包
-# 2. 如果不使用 Lib，只需安装 whl 包即可
-# 3. 建议在 conda 环境中安装，Python 版本 3.10
+# 2. 单电机示例也需要 PyYAML 和 SciPy
+# 3. 建议在 conda 环境中安装，Python 版本 3.9-3.12
 # 4. 避免与 ROS 环境冲突，建议使用独立的 conda 环境
-
-websockets==14.2       # Quest WebSocket -> UDP relay; same version as the verified environment
-
-pynput>=1.7,<2         # Keyboard controls (desktop session)

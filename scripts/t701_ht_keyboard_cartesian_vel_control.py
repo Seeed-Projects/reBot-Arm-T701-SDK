@@ -16,14 +16,16 @@ from pynput import keyboard
 
 from Lib import T701HT
 from Lib.ArmManager import ArmManager
+from Lib.movel_motion import gravity_torque as motor_gravity
 
 NO_FEEDBACK = 999.0
+
 
 def gravity_torque(arm, q=None):
     q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
     if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
         raise RuntimeError("关节位置反馈无效")
-    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    tau = np.asarray(motor_gravity(arm, q), dtype=float)
     limits = np.asarray(arm.max_torque, dtype=float)
     if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
             or not ((limits > 0) & np.isfinite(limits)).all()):
@@ -69,8 +71,8 @@ class VelocityArm:
     def step(self):
         """按雅可比伪逆算关节速度并下发；接近奇异时自动降速加阻尼。"""
         arm = self.arm
-        joint = arm.get_current_pos()
-        jacobian = arm.get_jacobian(joint)
+        joint = arm.get_current_pos() * arm.joint_signs
+        jacobian = arm.get_jacobian(joint) * arm.joint_signs
         manipulability = arm.get_manipulability(joint)
 
         if manipulability < MANIP_THRESHOLD:
@@ -86,7 +88,7 @@ class VelocityArm:
         return manipulability, damping
 
     def show(self):
-        pos = self.arm.forward_kinematics()["position"]
+        pos = self.arm.forward_kinematics(self.arm.get_current_pos() * self.arm.joint_signs)["position"]
         speed = np.linalg.norm(self.actual[:3])
         return (f"位置[{pos[0]:+.3f},{pos[1]:+.3f},{pos[2]:+.3f}] "
                 f"速度 {speed:.3f}m/s")
@@ -128,6 +130,7 @@ def on_release(key, arms):
 
 def main():
     global running
+    running = True
     choice = input("选择臂（1=左 2=右 3=双臂）：").strip()
     mode = {"1": "left", "2": "right", "3": "both"}.get(choice)
     if mode is None:
@@ -135,6 +138,8 @@ def main():
 
     with ArmManager(mode) as mgr:
         mgr.print_summary()
+        if mgr.errors:
+            raise RuntimeError("所选机械臂未全部初始化，已取消启动")
         mgr.prepare()
         time.sleep(0.3)
 
@@ -142,7 +147,7 @@ def main():
                 for side in mgr.sides}
         for side, arm in arms.items():
             print(f"{side} 起点: {arm.show()}")
-        print("\n按住按键持续运动，ESC 退出\n")
+        print("\n按住 W/S 前后、A/D 左右、Q/E 上下，1~6 旋转，ESC 退出\n")
 
         listener = keyboard.Listener(
             on_press=lambda k: on_press(k, arms),

@@ -1,0 +1,23 @@
+build/*
+.vscode/*
+.claude/*
+# Python wheel build outputs and local build environments
+tools/python-build/dist/*
+tools/python-build/cache/*
+tools/python-build/build/*
+tools/python-build/.cibw-venv-windows/*
+tools/python-build/python/build/*
+tools/python-build/python/core/*
+tools/python-build/python/.pytest_cache/*
+tools/python-build/legacy-python/*
+tools/.cibw-venv/*
+tools/.cibw-venv-windows/*
+*.pyc
+example/ros1/build/
+example/ros1/devel/
+example/ros1/install/
+example/ros1/.catkin_workspace
+example/ros2/build/
+example/ros2/install/
+example/ros2/log/
+example/ros2/src/CMakeLists.txt
