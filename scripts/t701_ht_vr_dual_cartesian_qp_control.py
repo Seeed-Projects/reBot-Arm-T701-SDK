@@ -19,7 +19,7 @@ import time
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
-from Lib.ArmManager import ArmManager
+from Lib.ArmManager import ArmManager, INIT_LEFT, mirror_pose
 from Lib.qp_ik import PinocchioOSQPIK
 
 NO_FEEDBACK = 999.0
@@ -72,15 +72,9 @@ SAFE_FEEDBACK_REFRESH_CYCLES = 3
 SAFE_POSITION_TIMEOUT = 20.0
 SAFE_POSITION_REPORT_PERIOD = 1.0
 SAFE_POSITION_CONTROL_PERIOD = 0.02
-SAFE_ELBOW_BEND = 1.87
 SAFE_POSITION_SPEED = np.array(
     [0.3, 0.3, 0.3, 0.3, 0.4, 0.4, 0.4], dtype=float
 )
-
-
-
-def mirror_left_to_right(left_values):
-    return [-value for value in left_values]
 
 
 def fmt_hand(name, vals, received_at):
@@ -773,8 +767,8 @@ def run_control(mgr):
         running = False
         return
 
-    left_safe = [0.3, 0.0, 0.0, -SAFE_ELBOW_BEND, 0.0, 0.0, 0.0]
-    right_safe = mirror_left_to_right(left_safe)
+    left_safe = INIT_LEFT.copy()
+    right_safe = mirror_pose(left_safe)
 
     if not move_to_safe_position("左臂", left_robot, left_safe):
         running = False
