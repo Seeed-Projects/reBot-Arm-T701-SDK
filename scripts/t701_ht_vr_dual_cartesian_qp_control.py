@@ -33,7 +33,7 @@ from scipy.sparse import csc_matrix, eye
 from scipy.spatial.transform import Rotation as R
 
 from Lib import T701HT
-from Lib.movel_motion import (
+from t701_ht_moveL_pos_control import (
     _brake, _feedback, _sample, _send, _ticks, gravity_torque as motor_gravity, vr_initial_pose,
 )
 from Lib.qp_ik import PinocchioOSQPIK, QPIKResult

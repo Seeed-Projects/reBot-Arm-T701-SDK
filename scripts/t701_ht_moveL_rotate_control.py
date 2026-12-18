@@ -8,8 +8,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from Lib import T701HT
-from Lib.movel_motion import move_to_start, selected_arms, vr_initial_pose
 from t701_ht_moveL_pos_control import (
+    move_to_start, selected_arms, vr_initial_pose,
     DEMO_DURATION, DEMO_KP, DEMO_KD, execute_demo, plan_demo, smooth_spline,
 )
 

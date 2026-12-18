@@ -28,7 +28,6 @@ from pynput import keyboard
 
 from Lib import T701HT
 from Lib.ArmManager import ArmManager
-from Lib.movel_motion import gravity_torque as motor_gravity
 
 NO_FEEDBACK = 999.0
 
@@ -37,7 +36,8 @@ def gravity_torque(arm, q=None):
     q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
     if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
         raise RuntimeError("关节位置反馈无效")
-    tau = np.asarray(motor_gravity(arm, q), dtype=float)
+    signs = arm.joint_signs
+    tau = np.asarray(signs * arm.get_Gravity(signs * q), dtype=float)
     limits = np.asarray(arm.max_torque, dtype=float)
     if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
             or not ((limits > 0) & np.isfinite(limits)).all()):
