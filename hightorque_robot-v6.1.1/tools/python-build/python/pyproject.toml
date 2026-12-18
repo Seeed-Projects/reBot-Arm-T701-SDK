@@ -1,0 +1,61 @@
+[build-system]
+# 注意：不要写 scikit-build-core[pyproject] —— 1.0 起已删除该 extra
+# scikit-build-core 会自动注入 cmake，无需显式声明
+# pybind11 3.0 重新设计了 abi3 机制（不再支持手动 Py_LIMITED_API），
+# 因此 pin <3.0；2.13.6 起支持 Python 3.14
+requires = [
+    "scikit-build-core>=0.11",
+    "pybind11>=2.13.6,<3.0",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "hightorque-robot"
+# 版本号从仓库根目录的 include/version.h 动态读取，避免与 C++ SDK 版本不同步。
+dynamic = ["version"]
+description = "Python bindings for the hightorque_fdcan high-torque motor SDK (Linux/Windows, FDCAN over serial)"
+requires-python = ">=3.8"
+keywords = ["fdcan", "motor", "robot", "can", "serial", "actuator"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Software Development :: Embedded Systems",
+]
+dependencies = []
+
+[tool.scikit-build]
+minimum-version = "0.10"
+build-dir = "build/{wheel_tag}"
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../../include/version.h"
+regex = 'HIGHTORQUE_ROBOT_VERSION_MAJOR\s+(\d+)[\s\S]*HIGHTORQUE_ROBOT_VERSION_MINOR\s+(\d+)[\s\S]*HIGHTORQUE_ROBOT_VERSION_PATCH\s+(\d+)'
+result = "{0}.{1}.{2}"
+
+[tool.scikit-build.wheel]
+# 只打包 Python 绑定代码；配置文件由调用方通过 config_path 提供
+packages = ["hightorque_robot"]
+
+[tool.cibuildwheel]
+# 按 Python 版本分别构建 wheel（cp38~cp314 共 7 个，pip 自动选择匹配版本）
+# 说明：不用 abi3 单包 —— pybind11 从未真正支持 Py_LIMITED_API 编译
+# （pybind/pybind11#1755），abi3 方案在 pybind11 下不可行
+build = "cp38-* cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
+test-requires = ["pytest"]
+test-command = "python -m pytest tests -v"
+
+[tool.cibuildwheel.linux]
+# ARM(aarch64) 构建可用 CIBW_ARCHS=aarch64 覆盖。
+archs = ["x86_64"]
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]

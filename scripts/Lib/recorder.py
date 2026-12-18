@@ -90,7 +90,7 @@ class Recorder:
 
         print("[Player] 已到达起点，开始回放...")
         t0 = time.perf_counter()
-
+        
         for f in frames:
             while time.perf_counter() - t0 < f["t"]:
                 time.sleep(0.0005)

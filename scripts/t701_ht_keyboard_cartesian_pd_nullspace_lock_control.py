@@ -19,11 +19,13 @@ from Lib.ArmManager import ArmManager
 
 NO_FEEDBACK = 999.0
 
+
 def gravity_torque(arm, q=None):
     q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
     if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
         raise RuntimeError("关节位置反馈无效")
-    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    signs = arm.joint_signs
+    tau = np.asarray(signs * arm.get_Gravity(signs * q), dtype=float)
     limits = np.asarray(arm.max_torque, dtype=float)
     if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
             or not ((limits > 0) & np.isfinite(limits)).all()):
@@ -57,12 +59,9 @@ running = True
 
 
 def axis_matrix(axis, angle):
-    c, s = np.cos(angle), np.sin(angle)
-    if axis == 0:
-        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-    if axis == 1:
-        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    angles = np.zeros(3)
+    angles[axis] = angle
+    return T701HT.rotation_matrix_from_euler(*angles)
 
 
 class ArmPD:
@@ -72,7 +71,7 @@ class ArmPD:
         self.arm = arm
         self.mirror = MIRROR if mirrored else np.eye(3)
         joint = np.asarray(arm.get_current_pos(), dtype=float)
-        fk = arm.forward_kinematics(joint)
+        fk = arm.forward_kinematics(joint * arm.joint_signs)
         self.target_pos = np.asarray(fk["position"], dtype=float)
         self.target_rot = np.asarray(fk["rotation"], dtype=float)
         self.lock = joint.copy()
@@ -99,20 +98,22 @@ class ArmPD:
             self.lock = joint.copy()
             self.relock = False
 
-        fk = arm.forward_kinematics(joint)
+        fk = arm.forward_kinematics(joint * arm.joint_signs)
         pos_error = self.target_pos - np.asarray(fk["position"], dtype=float)
         rot_error = R.from_matrix(self.target_rot @ np.asarray(fk["rotation"]).T).as_rotvec()
 
         twist = np.clip(K_TASK * np.concatenate([pos_error, rot_error]),
                         -TWIST_LIMIT, TWIST_LIMIT)
-        jacobian = arm.get_jacobian(joint)
+        # 雅可比列转换到电机坐标，与零空间锁定角和限位一致。
+        jacobian = arm.get_jacobian(joint * arm.joint_signs) * arm.joint_signs
         jacobian_pinv = T701HT.compute_damped_pseudoinverse(jacobian, damping=DAMPING)
         q_dot = jacobian_pinv @ twist
 
         if not self.relock:  # 零空间只在不重锁时拉回姿态
             projector = np.eye(arm.motor_count) - jacobian_pinv @ jacobian
             q_dot += projector @ (K_NULL * (self.lock - joint) - D_NULL * joint_vel)
-        q_dot = np.clip(q_dot, -MAX_JOINT_VEL, MAX_JOINT_VEL)
+        limit = np.minimum(MAX_JOINT_VEL, arm.velocity_limits)
+        q_dot = np.clip(q_dot, -limit, limit)
 
         self.q_des = np.clip(joint + q_dot * DT, self.lower, self.upper)
         gravity = gravity_torque(arm, joint)
@@ -157,6 +158,7 @@ def on_press(key, arms):
 
 def main():
     global running
+    running = True
     choice = input("选择臂（1=左 2=右 3=双臂）：").strip()
     mode = {"1": "left", "2": "right", "3": "both"}.get(choice)
     if mode is None:
@@ -164,6 +166,8 @@ def main():
 
     with ArmManager(mode) as mgr:
         mgr.print_summary()
+        if mgr.errors:
+            raise RuntimeError("所选机械臂未全部初始化，已取消启动")
         mgr.prepare()
         time.sleep(0.3)
 

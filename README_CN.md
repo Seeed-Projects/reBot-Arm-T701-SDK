@@ -1,8 +1,6 @@
-# T701-HT SDK 0.0.2
+# T701-HT SDK
 
 [English](README.md)
-
-**硬件要求**　通信板固件 ≥ 6.0.0，USB 标识为 `CAF1:FFFF`。安装 Python 驱动不会更新固件。旧版见 [legacy/pre-v2](https://github.com/Seeed-Projects/reBot-Arm-T701-SDK/tree/legacy/pre-v2)。本批提供 14 个脚本，单电机 MIT 示例尚未迁移。
 
 Ubuntu 22.04（x86_64），Python 3.10。以下命令在项目根目录运行。
 
@@ -20,19 +18,17 @@ bash Miniforge3-$(uname)-$(uname -m).sh
 ```bash
 conda create -n t701-ht python=3.10 pip
 conda activate t701-ht
-python -I -m pip install --no-index --find-links=motor_whl hightorque_robot==6.1.1
+python -I -m pip install ./motor_whl/hightorque_robot-1.2.0-cp310-cp310-linux_x86_64.whl
 python -I -m pip install -r requirements.txt
 ```
-
-OpenArm 随附的[驱动源码](hightorque_robot-v6/)标注版本为 **6.0.3**，仅供参考，请在独立环境中编译。T701-HT SDK 0.0.2 运行时需要 [motor_whl/](motor_whl/) 中的 **6.1.1** 安装包。
 
 验证依赖和 URDF 模型（无需连接机械臂）。
 
 ```bash
-python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; assert hightorque_robot.__version__ == '6.1.1'; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT 环境检查通过')"
+python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; pinocchio.buildModelFromUrdf('T701-HT_URDF/urdf/T701-HT.urdf'); print('T701-HT 环境检查通过')"
 ```
 
-[T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf) 包含双臂 14 个旋转关节及 4 个移动夹指关节。离线验证可运行 `python -I tests/test_v2_offline.py`。
+现有示例使用 [T701-HT.urdf](T701-HT_URDF/urdf/T701-HT.urdf)。独立的 [T701-HT-gripper.urdf](T701-HT_URDF/urdf/T701-HT-gripper.urdf) 包含可动夹指，可用于可视化和离线建模。
 
 ## 2. 检查连接
 
@@ -45,7 +41,14 @@ python -I -c "import hightorque_robot, numpy, osqp, pinocchio, scipy, yaml; asse
 
    ![主板 Type-C 接线图](images/type-c-mainboard.jpg)
 
-左臂接 CAN1，右臂接 CAN2。V6 按 USB 枚举顺序选择端口，不绑定旧版板卡序列号。首次检查只连接一块通信板，通过下方读状态示例确认左右臂和电机反馈。
+左臂接 CAN1，右臂接 CAN2。将 [serial_binding.yaml](T701-HT_robot_param/serial_binding.yaml) 里的 `board_serial` 填为通信板的 USB 序列号。SDK 启动时按 USB 身份查找当前串口。
+
+以下命令只检查映射，不打开串口。检查单臂时只传对应的 YAML 文件。
+
+```bash
+ls -l /dev/serial/by-id/
+python scripts/t701_ht_can_serial_adapter.py T701-HT_robot_param/T701-HT_left.yaml T701-HT_robot_param/T701-HT_right.yaml
+```
 
 在 Ubuntu 上，若提示串口权限不足，请检查当前用户是否通过 `dialout` 组获得该设备的读写权限。
 
@@ -61,7 +64,7 @@ python scripts/t701_ht_read_state.py
 
 ![T701-HT 零点姿态](images/base_joint.png)
 
-选择机械臂后，操作菜单的 `1` 和 `2` 分别读取一次和连续读取状态。摆好关节和夹爪后，选 `3` 将当前姿态设为零位，选 `4` 驱动机械臂回到已保存的零位，选 `0` 退出。
+先按上图摆好关节和夹爪的标准零位。输入 `1` 选左臂、`2` 选右臂或 `3` 选双臂。**按回车后，脚本立即尝试将当前位置写为零点，无二次确认。** 双臂分别置零，一侧失败时另一侧仍可能成功。查看每侧的置零结果和实时状态，按 `Ctrl+C` 退出。
 
 ```bash
 python scripts/t701_ht_set_zero.py
@@ -77,13 +80,15 @@ cd scripts
 
 ### 重力补偿
 
+**选臂并通过启动反馈检查后，脚本立即下发力矩。** 脚本直接使用实测关节角，不应用 `joint_signs`。真机运行前请核对电机与 URDF 的关节正方向和力矩方向。
+
 示例以 MIT 力矩前馈施加 `G(q)`，减轻手动移动机械臂时的负担。关节 `Kp`、`Kd` 和夹爪力矩均为零。启动和退出时托住机械臂。
 
 ```bash
 python t701_ht_gravity_compensation.py
 ```
 
-示例按配置限制关节力矩。按 `Ctrl+C` 退出时停止电机。更多例程见 [T701-HT 与 Pinocchio](README_Pinocchio_CN.md)。
+示例按配置限制关节力矩。按 `Ctrl+C` 退出时发送制动指令。更多例程见 [T701-HT 与 Pinocchio](README_Pinocchio_CN.md)。
 
 ## 6. VR 遥操作
 

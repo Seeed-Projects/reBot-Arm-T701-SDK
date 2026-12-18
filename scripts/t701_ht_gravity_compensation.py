@@ -48,7 +48,7 @@ def check_feedback(arm):
 
 
 def gravity_torque(arm, q=None, friction=None):
-    """将实测角映射到 Pinocchio 模型，按本臂配置限幅。"""
+    """实测角直接送入 Pinocchio，按本臂配置限幅。"""
     if q is None:
         q = arm.get_current_pos()
     q = np.asarray(q)

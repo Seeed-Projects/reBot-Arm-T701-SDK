@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com)
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
      Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
      For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
 <robot name="T701-HT">
@@ -12,7 +12,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/base_link.STL" />
+        <mesh filename="../meshes/base_link.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -21,7 +21,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/base_link.STL" />
+        <mesh filename="../meshes/base_link.STL" />
       </geometry>
     </collision>
   </link>
@@ -34,7 +34,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link1.STL" />
+        <mesh filename="../meshes/l_link1.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -43,7 +43,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link1.STL" />
+        <mesh filename="../meshes/l_link1.STL" />
       </geometry>
     </collision>
   </link>
@@ -63,7 +63,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link2.STL" />
+        <mesh filename="../meshes/l_link2.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -72,7 +72,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link2.STL" />
+        <mesh filename="../meshes/l_link2.STL" />
       </geometry>
     </collision>
   </link>
@@ -92,7 +92,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link3.STL" />
+        <mesh filename="../meshes/l_link3.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -101,7 +101,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link3.STL" />
+        <mesh filename="../meshes/l_link3.STL" />
       </geometry>
     </collision>
   </link>
@@ -121,7 +121,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link4.STL" />
+        <mesh filename="../meshes/l_link4.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -130,7 +130,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link4.STL" />
+        <mesh filename="../meshes/l_link4.STL" />
       </geometry>
     </collision>
   </link>
@@ -150,7 +150,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link5.STL" />
+        <mesh filename="../meshes/l_link5.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -159,7 +159,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link5.STL" />
+        <mesh filename="../meshes/l_link5.STL" />
       </geometry>
     </collision>
   </link>
@@ -179,7 +179,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link6.STL" />
+        <mesh filename="../meshes/l_link6.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -188,7 +188,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link6.STL" />
+        <mesh filename="../meshes/l_link6.STL" />
       </geometry>
     </collision>
   </link>
@@ -208,7 +208,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link7.STL" />
+        <mesh filename="../meshes/l_link7.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -217,7 +217,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_link7.STL" />
+        <mesh filename="../meshes/l_link7.STL" />
       </geometry>
     </collision>
   </link>
@@ -237,7 +237,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_gripperA_link.STL" />
+        <mesh filename="../meshes/l_gripperA_link.STL" />
       </geometry>
       <material name="">
         <color rgba="1 1 1 1" />
@@ -246,11 +246,11 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_gripperA_link.STL" />
+        <mesh filename="../meshes/l_gripperA_link.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="l_joint_gripperA" type="prismatic">
+  <joint name="l_joint_gripperA" type="fixed">
     <!-- q=0: closed; q=0.05 m: fully open. Finger B mimics -q. -->
     <origin xyz="0.11315 -0.017 0" rpy="0 0 0" />
     <parent link="l_link7" />
@@ -267,7 +267,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_gripperB_link.STL" />
+        <mesh filename="../meshes/l_gripperB_link.STL" />
       </geometry>
       <material name="">
         <color rgba="1 1 1 1" />
@@ -276,11 +276,11 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/l_gripperB_link.STL" />
+        <mesh filename="../meshes/l_gripperB_link.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="l_joint_gripperB" type="prismatic">
+  <joint name="l_joint_gripperB" type="fixed">
     <origin xyz="0.11315 0.017 0" rpy="0 0 0" />
     <parent link="l_link7" />
     <child link="l_gripperB_link" />
@@ -297,7 +297,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link1.STL" />
+        <mesh filename="../meshes/r_link1.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -306,7 +306,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link1.STL" />
+        <mesh filename="../meshes/r_link1.STL" />
       </geometry>
     </collision>
   </link>
@@ -326,7 +326,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link2.STL" />
+        <mesh filename="../meshes/r_link2.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -335,7 +335,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link2.STL" />
+        <mesh filename="../meshes/r_link2.STL" />
       </geometry>
     </collision>
   </link>
@@ -355,7 +355,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link3.STL" />
+        <mesh filename="../meshes/r_link3.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -364,7 +364,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link3.STL" />
+        <mesh filename="../meshes/r_link3.STL" />
       </geometry>
     </collision>
   </link>
@@ -384,7 +384,7 @@
     <visual>
       <origin xyz="0 -0.038822 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link4.STL" />
+        <mesh filename="../meshes/r_link4.STL" />
       </geometry>
       <material name="">
         <color rgba="0.898039215686275 0.917647058823529 0.929411764705882 1" />
@@ -393,7 +393,7 @@
     <collision>
       <origin xyz="0 -0.038822 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link4.STL" />
+        <mesh filename="../meshes/r_link4.STL" />
       </geometry>
     </collision>
   </link>
@@ -413,7 +413,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link5.STL" />
+        <mesh filename="../meshes/r_link5.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -422,7 +422,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link5.STL" />
+        <mesh filename="../meshes/r_link5.STL" />
       </geometry>
     </collision>
   </link>
@@ -442,7 +442,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link6.STL" />
+        <mesh filename="../meshes/r_link6.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -451,7 +451,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link6.STL" />
+        <mesh filename="../meshes/r_link6.STL" />
       </geometry>
     </collision>
   </link>
@@ -471,7 +471,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link7.STL" />
+        <mesh filename="../meshes/r_link7.STL" />
       </geometry>
       <material name="">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
@@ -480,7 +480,7 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_link7.STL" />
+        <mesh filename="../meshes/r_link7.STL" />
       </geometry>
     </collision>
   </link>
@@ -500,7 +500,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_gripperA_link.STL" />
+        <mesh filename="../meshes/r_gripperA_link.STL" />
       </geometry>
       <material name="">
         <color rgba="1 1 1 1" />
@@ -509,11 +509,11 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_gripperA_link.STL" />
+        <mesh filename="../meshes/r_gripperA_link.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="r_joint_gripperA" type="prismatic">
+  <joint name="r_joint_gripperA" type="fixed">
     <!-- q=0: closed; q=0.05 m: fully open. Finger B mimics -q. -->
     <origin xyz="0.11315 -0.017 0" rpy="0 0 0" />
     <parent link="r_link7" />
@@ -530,7 +530,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_gripperB_link.STL" />
+        <mesh filename="../meshes/r_gripperB_link.STL" />
       </geometry>
       <material name="">
         <color rgba="0.576470588235294 0.596078431372549 0.529411764705882 1" />
@@ -539,11 +539,11 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="package://T701-HT_URDF/meshes/r_gripperB_link.STL" />
+        <mesh filename="../meshes/r_gripperB_link.STL" />
       </geometry>
     </collision>
   </link>
-  <joint name="r_joint_gripperB" type="prismatic">
+  <joint name="r_joint_gripperB" type="fixed">
     <origin xyz="0.11315 0.017 0" rpy="0 0 0" />
     <parent link="r_link7" />
     <child link="r_gripperB_link" />
