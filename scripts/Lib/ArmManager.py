@@ -71,12 +71,12 @@ class ArmManager:
                 if verbose:
                     print(f"[ArmManager] 初始化 {side} 臂 ...")
                 self.arms[side] = T701HT(CONFIG[side])
-            except Exception as exc:
-                self.errors[side] = exc
-                print(f"[ArmManager] {side} 臂初始化失败: {exc}")
-
-        if not self.arms:
-            raise RuntimeError(f"没有成功初始化任何臂: {self.errors}")
+            except BaseException as exc:
+                # 构造尚未完成，with 不会调用 __exit__。
+                self._close_after_error()
+                if not isinstance(exc, Exception):
+                    raise
+                raise RuntimeError(f"{side} 臂初始化失败，取消启动：{exc}") from exc
 
     # ------------------------------------------------------------ 访问实例
     @property
@@ -148,11 +148,22 @@ class ArmManager:
     # ------------------------------------------------------------ 常用动作
     def move_to(self, left_target, speed=0.5, tol=0.17, timeout=20.0):
         """所有臂移动到指定左臂姿态（右臂按 MIRROR 镜像），等全部到位。"""
+        if not self.arms:
+            raise RuntimeError("调度器已关闭，无法执行运动")
         targets = {s: (left_target if s == "left" else mirror_pose(left_target))
                    for s in self.sides}
-        return self.run({s: (lambda a, t=targets[s]: a.Joint_Pos_Vel(
+        results = self.run({s: (lambda a, t=targets[s]: a.Joint_Pos_Vel(
                     t, [speed] * a.motor_count, a.max_torque, True, tol, timeout))
                  for s in self.sides})
+        failures = []
+        for side in targets:
+            result = results.get(side)
+            if result is not True:
+                reason = "指令被拒绝或到位超时" if result is False else result
+                failures.append(f"{side} 臂未到位（{reason if reason is not None else '无结果'}）")
+        if failures:
+            raise RuntimeError("，".join(failures))
+        return results
 
     def go_home(self, **kw):
         """所有臂回到零位。"""
@@ -164,10 +175,14 @@ class ArmManager:
 
     def prepare(self, **kw):
         """标准启动流程：先回零位，再到初始位置。"""
-        print("回到零位 ...")
-        self.go_home(**kw)
-        print("移动到初始位置 ...")
-        self.go_init(**kw)
+        try:
+            print("回到零位 ...")
+            self.go_home(**kw)
+            print("移动到初始位置 ...")
+            self.go_init(**kw)
+        except BaseException:
+            self._close_after_error()
+            raise
         print("准备完成")
 
     def finish(self, **kw):
@@ -175,10 +190,10 @@ class ArmManager:
         try:
             print("回到零位 ...")
             self.go_home(**kw)
-        except Exception as exc:
-            print(f"回零失败: {exc}")
-        self.run("set_brake")
-        print("所有电机已停止")
+        except BaseException:
+            self._close_after_error()
+            raise
+        self._brake()
 
     # ------------------------------------------------------------ 生命周期
     def print_summary(self):
@@ -193,14 +208,37 @@ class ArmManager:
             print(f"  失败: {list(self.errors)}")
         print("=" * 56)
 
+    def _brake(self):
+        results = self.run("set_brake")
+        failures = []
+        for side in self.sides:
+            # 驱动正常返回 None，并不提供机械臂已静止的确认。
+            result = results.get(side, "无结果")
+            if result is not None and result is not True:
+                failures.append(f"{side} 臂制动失败（{result}）")
+        if failures:
+            raise RuntimeError("，".join(failures))
+
     def close(self):
-        """制动所有电机后释放引用"""
-        self.run("set_brake")
-        self.arms.clear()
-        self.errors.clear()
+        """尝试制动所有已创建的臂，失败时也释放引用。"""
+        try:
+            self._brake()
+        finally:
+            self.arms.clear()
+            self.errors.clear()
+
+    def _close_after_error(self):
+        """保留原始异常，同时报告清理阶段的制动错误。"""
+        try:
+            self.close()
+        except Exception as error:
+            print(f"[ArmManager] 退出时制动失败：{error}", flush=True)
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        self.close()
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.close()
+        else:
+            self._close_after_error()

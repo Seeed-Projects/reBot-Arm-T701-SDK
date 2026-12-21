@@ -17,6 +17,7 @@ from Lib.ArmManager import CONFIG
 
 DEMO_DURATION = 5.0
 CONTROL_PERIOD = 0.01
+HOME_SETTLE_TIMEOUT = 5.0  # 本侧关节和夹爪轨迹结束后允许的到位时间（秒）
 # J1 至 J7，初始定位、演示和回零共用同一组 MIT 增益。
 DEMO_KP = np.array([35., 30., 15., 15., 10., 8., 5.])
 DEMO_KD = np.array([3., 1.04, .48, .48, .48, .48, .16])
@@ -173,7 +174,8 @@ def move_to_start(robots, targets, kp, kd):
 def _brake(label, robot):
     for i in range(3):
         try:
-            robot.set_brake()
+            if robot.set_brake() is False:
+                raise RuntimeError("制动指令被拒绝")
         except Exception as error:
             print(f"{label} 制动失败，{error}")
         if i < 2:
@@ -207,14 +209,22 @@ def _home(robots, kp, kd):
         for label, (robot, grip) in list(active.items()):
             try:
                 actual, velocity = _feedback(robot, gripper=True)
+                end = max(duration, grip.x[-1]) if grip is not None else duration
+                settled = max(abs(actual)) <= .15 and max(abs(velocity)) <= .25
+                if elapsed >= end + HOME_SETTLE_TIMEOUT and not settled:
+                    pending = [
+                        f"{'夹爪' if i == 7 else f'J{i+1}'} (q={p:.3f}, v={v:.3f})"
+                        for i, (p, v) in enumerate(zip(actual, velocity))
+                        if abs(p) > .15 or abs(v) > .25
+                    ]
+                    raise TimeoutError(f"回零超时 {elapsed:.2f} s，未到位：{', '.join(pending)}")
                 q, v = _sample(plans[label], elapsed, zero)
                 if grip is not None:
                     gq, gv = _sample(grip, elapsed, zero[:1])
                     if not robot.gripper_control_MIT(gq[0], gv[0], 0., 5., .5, send=False):
                         raise RuntimeError("夹爪回零命令被拒绝")
                 _send(robot, q, v, actual[:7], kp, kd)
-                if (elapsed >= duration and (grip is None or elapsed >= grip.x[-1])
-                        and max(abs(actual)) <= .15 and max(abs(velocity)) <= .25):
+                if elapsed >= end and settled:
                     print(f"{label} 已回零")
                     del active[label]
             except Exception as error:

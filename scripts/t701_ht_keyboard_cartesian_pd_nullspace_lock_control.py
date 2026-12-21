@@ -189,7 +189,7 @@ def main():
             listener.stop()
             for side, arm in arms.items():
                 arm.stop()
-                print(f"\n{side} 已停止")
+                print(f"\n{side} 已退出键盘控制")
             mgr.finish()
             for side in mgr.sides:
                 print(f"{side} 当前关节: {np.round(mgr[side].get_current_pos(), 3).tolist()}")

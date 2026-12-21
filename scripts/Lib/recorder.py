@@ -97,7 +97,8 @@ class Recorder:
 
             # 关节控制
             if mode == "mit":
-                robot_torque = np.array(robot.get_Gravity(f["pos"]))
+                signs = robot.joint_signs
+                robot_torque = signs * robot.get_Gravity(signs * f["pos"])
                 if fc is not None and fv is not None:
                     robot_torque += robot.get_friction_compensation(f["vel"], fc, fv, vel_threshold)
                 if tau_limit is not None:

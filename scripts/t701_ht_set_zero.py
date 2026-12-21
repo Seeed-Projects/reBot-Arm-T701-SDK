@@ -29,9 +29,22 @@ def main():
         sys.exit("无效输入")
 
     with ArmManager(mode) as mgr:
-        # 置零：内部会检查离线电机，有离线则拒绝
-        for side, err in mgr.run("set_reset_zero").items():
-            print(f"{side} 臂: {'❌ ' + str(err) if isinstance(err, Exception) or err != 0 else '✅ 已置零'}")
+        # 任一侧未就绪时，不得让另一侧先写入。
+        for side in mgr.sides:
+            try:
+                mgr[side].check_zero_ready()
+            except Exception as error:
+                raise RuntimeError(f"{side} 臂预检失败，全部取消置零：{error}") from error
+        results = mgr.run("set_reset_zero")
+        failed = []
+        for side in mgr.sides:
+            result = results.get(side)
+            if result == 0 and result is not False:
+                print(f"{side} 臂已置零")
+            else:
+                failed.append(f"{side} 臂置零失败（{result}）")
+        if failed:
+            raise RuntimeError("，".join(failed) + "，请核对各臂实际零点")
 
         time.sleep(1)
         try:

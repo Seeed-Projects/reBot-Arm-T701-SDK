@@ -22,16 +22,20 @@ cd scripts
 
 After launching a demo, enter `1` for the left arm, `2` for the right arm, or `3` for both.
 
+In dual-arm mode, initialization failure on either side cancels startup. Keyboard control requires both arms to reach zero before moving to the initial pose. Check each arm for brake errors and verify its physical state on exit. The driver does not confirm that motion has stopped.
+
 ## 2. Kinematics and gravity compensation
+
+Feedback and motor commands use motor coordinates. FK, IK, Jacobian and rigid-body dynamics methods use URDF joint coordinates. For explicit inputs use `q_urdf = arm.joint_signs * q_motor`. When joint inputs are omitted, the SDK converts feedback internally. Multiply IK solutions and model gravity torques by `arm.joint_signs` once to return to motor coordinates. The examples already apply these conversions.
 
 | Example | Command | Expected behavior |
 | --- | --- | --- |
 | Live forward kinematics (FK) | `python t701_ht_forward_kinematics_test.py` | Reads joint angles and prints the end-effector position in meters and roll, pitch, and yaw in degrees about once a second. |
-| FK-to-IK validation at the current pose | `python t701_ht_inverse_kinematics_test.py` | Reads joint angles, solves inverse kinematics for the current pose, and prints the end-effector position and maximum joint angle error. |
-| Gravity compensation | `python t701_ht_gravity_compensation.py` | Applies `0.8 × G(q)` subject to the torque limits to make the arms easier to move by hand, and prints the compensation torque. |
+| FK-to-IK validation at the current pose | `python t701_ht_inverse_kinematics_test.py` | Uses the current joint angles as the IK seed and prints the maximum and mean joint angle errors in motor coordinates. |
+| Gravity compensation | `python t701_ht_gravity_compensation.py` | Converts `G(q)` to motor coordinates, applies the torque limits and prints the compensation torque. |
 | Gravity compensation with FK output | `python t701_ht_gravity_compensation_with_fk.py` | Applies `G(q)` subject to the torque limits and prints joint angles, compensation torque, and the end-effector pose. |
 
-The FK and IK checks only read feedback. On `Ctrl+C`, the two kinematics checks and both gravity compensation demos stop the motors directly.
+The FK and IK checks only read feedback. On `Ctrl+C`, the two kinematics checks and both gravity compensation demos request braking.
 
 ## 3. Cartesian control
 
@@ -42,7 +46,7 @@ The FK and IK checks only read feedback. On `Ctrl+C`, the two kinematics checks 
 | MoveL straight, diagonal, and square paths | `python t701_ht_moveL_pos_control.py` | Holds the target end-effector orientation while tracing straight, diagonal, and square paths in succession. |
 | MoveL axial rotation and conical motion | `python t701_ht_moveL_rotate_control.py` | Holds the target end-effector position while rotating about the local axes and tracing a conical motion. |
 
-Both MoveL demos move to the initial VR pose, run the motion sequence for five seconds, then return to zero and stop. The five seconds exclude initial positioning and the return to zero.
+Both MoveL demos move to the initial VR pose and finish by returning to zero and requesting braking. Each arm has up to five additional seconds to settle after its joint and gripper trajectories have both ended. On timeout, the demo stops sending return targets to that arm, reports the affected joints or gripper and attempts to brake it. The other arm continues its own return sequence.
 
 ## 4. Keyboard control
 

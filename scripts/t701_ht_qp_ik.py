@@ -145,12 +145,13 @@ def send_mit(commands):
     pending = []
     for arm, q, v, actual in commands:
         r = arm.robot
-        tau = np.asarray(r.get_Gravity(actual), dtype=float)
+        signs = r.joint_signs
+        tau = np.asarray(r.get_Gravity(signs * actual), dtype=float)
         limit = np.asarray(r.max_torque, dtype=float)
         if (tau.shape != (7,) or limit.shape != (7,) or np.any(limit <= 0)
                 or not np.isfinite((q, v, tau, limit)).all()):
             raise RuntimeError(f"{arm.label} MIT 指令或力矩限幅无效")
-        pending.append((arm, q, v, np.clip(tau, -limit, limit)))
+        pending.append((arm, q, v, np.clip(signs * tau, -limit, limit)))
     for arm, q, v, tau in pending:
         r = arm.robot
         if not r.pos_vel_tqe_kp_kd(q, v, tau, r.kp, r.kd):

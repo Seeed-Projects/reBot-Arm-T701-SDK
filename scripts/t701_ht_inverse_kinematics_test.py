@@ -15,17 +15,18 @@ from Lib.ArmManager import ArmManager
 def verify(side, arm):
     """当前姿态 → FK → IK → 误差。"""
     current = arm.get_current_pos()
-    fk = arm.forward_kinematics(current)
+    model_q = current * arm.joint_signs
+    fk = arm.forward_kinematics(model_q)
     if fk is None:
         print(f"{side}臂: FK 失败")
         return
 
-    ik = arm.inverse_kinematics(fk["position"], fk["rotation"], current)
+    ik = arm.inverse_kinematics(fk["position"], fk["rotation"], init_q=model_q, multi_init=False)
     if ik is None:
         print(f"{side}臂: IK 求解失败")
         return
 
-    err = np.abs(current - ik)
+    err = np.abs(current - ik * arm.joint_signs)
     print(f"{side}臂: 最大逆解误差 {np.max(err):.4f} rad, "
           f"平均 {np.mean(err):.4f} rad  "
           f"{'✅' if np.max(err) < 0.01 else '⚠'}")
@@ -49,7 +50,4 @@ if __name__ == "__main__":
         sys.exit("无效输入")
 
     with ArmManager(mode) as mgr:
-        try:
-            main(mgr)
-        finally:
-            print("\n所有电机已停止")
+        main(mgr)

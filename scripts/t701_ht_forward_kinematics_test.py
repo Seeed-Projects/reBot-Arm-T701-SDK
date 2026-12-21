@@ -30,7 +30,7 @@ def show(side, arm):
     """刷新状态并打印末端位姿。"""
     arm.send_get_motor_state_cmd()
     time.sleep(0.05)
-    fk = arm.forward_kinematics(arm.get_current_pos())
+    fk = arm.forward_kinematics(arm.get_current_pos() * arm.joint_signs)
     if fk is None:
         return
     e = rot_to_euler(fk["rotation"])
@@ -59,7 +59,4 @@ if __name__ == "__main__":
         sys.exit("无效输入")
 
     with ArmManager(mode) as mgr:
-        try:
-            main(mgr)
-        finally:
-            print("\n所有电机已停止")
+        main(mgr)

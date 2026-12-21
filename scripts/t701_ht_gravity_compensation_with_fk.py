@@ -36,12 +36,13 @@ def gravity_torque(arm, q=None):
     q = np.asarray(arm.get_current_pos() if q is None else q, dtype=float)
     if q.shape != (arm.motor_count,) or not np.isfinite(q).all() or (q == NO_FEEDBACK).any():
         raise RuntimeError("关节位置反馈无效")
-    tau = np.asarray(arm.get_Gravity(q), dtype=float)
+    signs = arm.joint_signs
+    tau = np.asarray(arm.get_Gravity(signs * q), dtype=float)
     limits = np.asarray(arm.max_torque, dtype=float)
     if (tau.shape != q.shape or limits.shape != q.shape or not np.isfinite(tau).all()
             or not ((limits > 0) & np.isfinite(limits)).all()):
         raise RuntimeError("重力补偿力矩或限幅无效")
-    return np.clip(tau, -limits, limits)
+    return np.clip(signs * tau, -limits, limits)
 
 
 
@@ -67,7 +68,7 @@ def report(samples):
         return
     next_report = now + 0.1
     for side, (arm, q, tau) in samples.items():
-        fk = arm.forward_kinematics(q)
+        fk = arm.forward_kinematics(q * arm.joint_signs)
         print(f"\n===== {side} =====")
         print(f"关节角度(度): {[f'{np.degrees(a):7.2f}' for a in q]}")
         print(f"重力力矩(Nm): {[f'{t:7.2f}' for t in tau]}")
@@ -86,10 +87,12 @@ if __name__ == "__main__":
         sys.exit("无效输入")
     with ArmManager(mode) as mgr:
         try:
-            for side, result in mgr.run(fetch_feedback).items():
-                if isinstance(result, Exception) or result[2]:
+            checked = mgr.run(fetch_feedback)
+            for side in mgr.sides:
+                result = checked[side]
+                if isinstance(result, Exception) or result[2] or len(result[0]) != mgr[side].motor_count:
                     raise RuntimeError(f"{side} 关节反馈超时")
-                if any(state.fault or not np.isfinite(state.position)
+                if any(state.fw_version.data32 == 0 or state.fault or not np.isfinite(state.position)
                        or state.position == NO_FEEDBACK for state in result[0]):
                     raise RuntimeError(f"{side} 关节反馈无效或电机故障")
             while True:
@@ -108,6 +111,3 @@ if __name__ == "__main__":
             print("\n\n程序被中断")
         except Exception as error:
             print(f"\n错误: {error}")
-        finally:
-            mgr.run("set_brake")
-    print("所有电机已停止")

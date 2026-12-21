@@ -22,6 +22,10 @@ except ImportError as e:
 #T701-HT 机械臂控制类
 #######################
 class T701HT(Robot):  # 继承自htr.Robot
+    """反馈、轨迹和电机控制使用电机坐标。FK、IK、雅可比和刚体动力学
+    使用 URDF 坐标，省略输入时内部转换反馈。两种坐标逐关节乘 joint_signs 互转。
+    """
+
     #######################
     # 初始化相关
     #######################
@@ -97,6 +101,8 @@ class T701HT(Robot):  # 继承自htr.Robot
         # 下发给电机前需乘此符号）
         self.joint_signs = np.asarray(
             self.config['kinematics']['joint_signs'], dtype=float)
+        if self.joint_signs.shape != (7,) or not np.isin(self.joint_signs, [-1, 1]).all():
+            raise ValueError('kinematics.joint_signs 必须包含 7 个 ±1')
 
     def _load_joint_limits(self):
         """从配置文件加载关节限位"""
@@ -255,8 +261,8 @@ class T701HT(Robot):  # 继承自htr.Robot
                   f"Model={state.model}, "
                   f"Name={state.name}")
 
-    def set_reset_zero(self):
-        """避免底层 SDK 等待配置中存在但未连接的电机。"""
+    def check_zero_ready(self):
+        """只检查配置中的全部电机，供双臂写入前统一预检。"""
         offline_motors = []
         for motor in self._configured_motors:
             state = motor.get_motor_state()
@@ -264,12 +270,18 @@ class T701HT(Robot):  # 继承自htr.Robot
                 offline_motors.append(
                     state.name if state is not None else f'ID={motor.get_id()}'
                 )
+            elif state.fault or not np.isfinite(state.position) or state.position == 999:
+                raise RuntimeError(f'{state.name} 电机故障或位置反馈无效，取消置零')
         if offline_motors:
             raise RuntimeError(
                 f'配置中存在未连接的电机 {offline_motors}，已取消置零。'
                 '若实机未安装夹爪，请在 YAML 设置 '
                 'robot.gripper_installed: false 后重新启动。'
             )
+
+    def set_reset_zero(self):
+        """写入前再次检查，单独调用也不能跳过预检。"""
+        self.check_zero_ready()
         return super().motor_zero_pos_reset()
 
     
@@ -894,9 +906,11 @@ class T701HT(Robot):  # 继承自htr.Robot
         
         self.send_get_motor_state_cmd()
         self.send()
-        # 检查前6个关节
         for i in range(self.motor_count):
             state = self.Motors[i].get_motor_state()
+            if (state is None or state.fault or not np.isfinite(state.position)
+                    or state.position == 999):
+                raise RuntimeError(f"J{i+1} 电机故障或位置反馈无效，无法确认到位")
             error = abs(state.position - target_positions[i])
             position_errors.append(error)
             if error > tolerance:
@@ -925,7 +939,7 @@ class T701HT(Robot):  # 继承自htr.Robot
 
         # 如果未提供关节角度，获取当前角度
         if joint_angles is None:
-            joint_angles = self.get_current_pos()
+            joint_angles = self.get_current_pos() * self.joint_signs
         
         # 创建关节配置向量
         q = np.zeros(self.model.nq)
@@ -964,14 +978,14 @@ class T701HT(Robot):  # 继承自htr.Robot
             joint_angles: 关节角度，为None时使用当前角度
 
         返回:
-            J: 6×6 雅可比矩阵，列对应 joint_names 顺序
+            J: 6×7 雅可比矩阵，列对应 URDF 关节顺序 joint_names
         """
         if self.model is None:
             print("模型未加载")
             return None
 
         if joint_angles is None:
-            joint_angles = self.get_current_pos()
+            joint_angles = self.get_current_pos() * self.joint_signs
 
         q = np.zeros(self.model.nq)
         for i, joint_name in enumerate(self.joint_names):
@@ -1041,7 +1055,7 @@ class T701HT(Robot):  # 继承自htr.Robot
         参数:
             target_position: 目标位置 [x, y, z] (m)
             target_rotation: 目标旋转矩阵 3x3，如果为None则只考虑位置
-            init_q: 初始关节角度，如果为None则使用当前角度（multi_init=False时有效）
+            init_q: URDF 初始关节角度，为 None 时转换当前反馈（multi_init=False 时有效）
             max_iter: 最大迭代次数
             eps: 收敛阈值（位置误差范数）
             damping: 阻尼系数 λ，用于避免雅可比矩阵奇异性
@@ -1050,7 +1064,7 @@ class T701HT(Robot):  # 继承自htr.Robot
             num_attempts: 多初始值尝试次数（仅在multi_init=True时有效）
 
         返回:
-            np.ndarray: 关节角度数组 [joint1, joint2, ..., jointN] (rad)
+            np.ndarray: URDF 关节角度数组 [joint1, joint2, ..., jointN] (rad)
             None: 如果求解失败
 
         说明:
@@ -1206,7 +1220,7 @@ class T701HT(Robot):  # 继承自htr.Robot
         """
         阻尼最小二乘法逆运动学求解的多初始值实现（内部函数）
         """
-        # 准备多个初始值
+        # 反馈和限位生成的初值都在电机坐标下，进入求解器时统一转换。
         init_configs = []
 
         # 1. 当前位置
@@ -1242,7 +1256,7 @@ class T701HT(Robot):  # 继承自htr.Robot
             result_q = self._inverse_kinematics_dls_single_impl(
                 target_position=target_position,
                 target_rotation=target_rotation,
-                init_q=init_q,
+                init_q=init_q * self.joint_signs,
                 max_iter=max_iter,
                 eps=eps,
                 damping=damping,
@@ -1285,7 +1299,7 @@ class T701HT(Robot):  # 继承自htr.Robot
             avoid_collisions: 是否进行碰撞检测
 
         返回:
-            joint_trajectory: 关节轨迹
+            joint_trajectory: 电机坐标关节轨迹
             fraction: 完成比例 [0, 1]
         """
         if len(waypoints) < 2:
@@ -1378,7 +1392,7 @@ class T701HT(Robot):  # 继承自htr.Robot
             q_solution = self.inverse_kinematics(
                 target_position=pos,
                 target_rotation=rot_interp.as_matrix(),
-                init_q=current_q,
+                init_q=current_q * self.joint_signs,
                 multi_init=False
             )
 
@@ -1386,6 +1400,8 @@ class T701HT(Robot):  # 继承自htr.Robot
                 # IK 失败
                 print(f"  IK 失败于步骤 {step}/{num_steps}")
                 return segment_trajectory, False
+
+            q_solution = q_solution * self.joint_signs
 
             # 6. 关节跳变检测（MoveIt 的关键特性）
             if len(segment_trajectory) > 0:
@@ -1668,7 +1684,7 @@ class T701HT(Robot):  # 继承自htr.Robot
             # )
 
             # 使用 MIT 模式发送控制指令
-            tqe = np.asarray(self.get_Gravity(joint_trajectory[i]))
+            tqe = self.joint_signs * self.get_Gravity(self.joint_signs * joint_trajectory[i])
             tqe = np.clip(tqe, -np.asarray(max_tqu), np.asarray(max_tqu))
             success = self.pos_vel_tqe_kp_kd(
                 pos=joint_trajectory[i],
@@ -1703,13 +1719,13 @@ class T701HT(Robot):  # 继承自htr.Robot
         可以根据自己需求再修改
 
         参数:
-            q: 关节角度数组，如果为None则使用当前角度
+            q: URDF 关节角度数组，省略时从电机反馈转换
 
         返回:
-            G: 重力补偿力矩数组 np.ndarray
+            G: URDF 重力矩，发送给电机前须乘 joint_signs
         """
         if q is None:
-            q = self.get_current_pos()
+            q = self.get_current_pos() * self.joint_signs
         q = np.asarray(q)
 
         original_gravity = self.model.gravity.copy()
@@ -1725,9 +1741,9 @@ class T701HT(Robot):  # 继承自htr.Robot
     def get_Coriolis(self, q=None, v=None):
         """获取科氏力矩阵 C(q,v)，返回np.ndarray（7×7）"""
         if q is None:
-            q = self.get_current_pos()
+            q = self.get_current_pos() * self.joint_signs
         if v is None:
-            v = self.get_current_vel()
+            v = self.get_current_vel() * self.joint_signs
         idx = self._idx_v()
         # 计算科氏力矩阵
         C = pin.computeCoriolisMatrix(self.model, self.data,
@@ -1737,13 +1753,13 @@ class T701HT(Robot):  # 继承自htr.Robot
     def get_Coriolis_vector(self, q=None, v=None):
         """获取科氏力向量 C(q,v)*v（向后兼容），返回np.ndarray（7 维）"""
         if v is None:
-            v = self.get_current_vel()
+            v = self.get_current_vel() * self.joint_signs
         return self.get_Coriolis(q, v).dot(np.asarray(v))
 
     def get_Mass_Matrix(self, q=None):
         """获取质量矩阵，返回np.ndarray（7×7）"""
         if q is None:
-            q = self.get_current_pos()
+            q = self.get_current_pos() * self.joint_signs
         idx = self._idx_v()
         M = pin.crba(self.model, self.data, self._q_full(q))
         return M[np.ix_(idx, idx)]
@@ -1751,7 +1767,7 @@ class T701HT(Robot):  # 继承自htr.Robot
     def get_Inertia_Terms(self, q=None, a=None):
         """获取惯性力矩 M(q)*a，返回np.ndarray（7 维）"""
         if q is None:
-            q = self.get_current_pos()
+            q = self.get_current_pos() * self.joint_signs
         if a is None:
             a = np.zeros(self.motor_count)
         return self.get_Mass_Matrix(q).dot(np.asarray(a))
@@ -1759,9 +1775,9 @@ class T701HT(Robot):  # 继承自htr.Robot
     def get_Dynamics(self, q=None, v=None, a=None):
         """获取完整动力学 tau = M(q)*a + C(q,v)*v + G(q)，返回np.ndarray（7 维）"""
         if q is None:
-            q = self.get_current_pos()
+            q = self.get_current_pos() * self.joint_signs
         if v is None:
-            v = self.get_current_vel()
+            v = self.get_current_vel() * self.joint_signs
         if a is None:
             a = np.zeros(self.motor_count)
         tau = pin.rnea(self.model, self.data,
