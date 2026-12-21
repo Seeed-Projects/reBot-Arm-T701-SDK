@@ -1,7 +1,5 @@
 # T701-HT single-motor MIT control
 
-> Legacy branch only (legacy/pre-v2). This single-motor example has not been ported to V6. Do not run it with T701-HT SDK 0.0.2.
-
 [简体中文](README_Motor_MIT_CN.md)
 
 ## 1. Prepare the hardware

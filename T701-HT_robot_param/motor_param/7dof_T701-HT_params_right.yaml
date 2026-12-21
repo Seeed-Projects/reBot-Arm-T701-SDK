@@ -1,5 +1,5 @@
 robot:
-  robot_name: "7dof_robot"
+  robot_name: "T701-HT"
   canport_num: 1
   canport:
     canport_1:
@@ -30,3 +30,5 @@ robot:
         motor_8:
           id: 8
           name: "motor_8"
+
+

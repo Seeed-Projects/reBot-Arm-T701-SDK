@@ -43,19 +43,24 @@ def check_feedback(arm):
     if len(states) != arm.motor_count:
         raise RuntimeError("关节反馈数量不匹配")
     for i, state in enumerate(states, 1):
-        if state.fault or not np.isfinite(state.position) or state.position == NO_FEEDBACK:
+        if (state.fw_version.data32 == 0 or state.fault
+                or not np.isfinite(state.position) or state.position == NO_FEEDBACK):
             raise RuntimeError(f"J{i} 反馈无效或电机故障")
 
 
 def gravity_torque(arm, q=None, friction=None):
-    """将实测角映射到 Pinocchio 模型，按本臂配置限幅。"""
+    """电机角转为 URDF 角，模型力矩转回电机坐标后限幅。"""
     if q is None:
         q = arm.get_current_pos()
     q = np.asarray(q)
     if q.shape != (arm.motor_count,):
         raise RuntimeError("关节反馈数量不匹配")
     check_position(q)
-    tau = arm.get_Gravity(q)
+    signs = arm.joint_signs
+    model_tau = np.asarray(arm.get_Gravity(signs * q), dtype=float)
+    if model_tau.shape != q.shape:
+        raise RuntimeError("重力补偿力矩维数无效")
+    tau = signs * model_tau
     if friction is not None:
         tau += friction(arm)
     if tau.shape != q.shape or not np.isfinite(tau).all():
@@ -90,7 +95,9 @@ def print_torques(samples, label="重力补偿力矩"):
 
 
 def main(mgr, report=print_torques, *, friction=None, kd=ZERO, dt=0.002):
-    for side, result in mgr.run(check_feedback).items():
+    checked = mgr.run(check_feedback)
+    for side in mgr.sides:
+        result = checked[side]
         if isinstance(result, Exception):
             raise RuntimeError(f"{side} {result}") from result
 
@@ -114,7 +121,6 @@ def run(report=print_torques, *, title=None, **options):
             print("\n\n程序被中断")
         except Exception as error:
             print(f"\n错误: {error}")
-    print("所有电机已停止")
 
 
 if __name__ == "__main__":

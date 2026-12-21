@@ -4,7 +4,7 @@
 双臂调度器（只负责"选臂 + 并行"，不实现任何控制逻辑）
 
 分工：
-    T701HT      → 单臂的全部能力（控制、运动学、动力学...共 40 个方法）
+    T701HT       → 单臂的全部能力（控制、运动学、动力学...共 40 个方法）
     ArmManager   → 只负责决定"哪条臂参与"和"怎么并行跑"
 
 用法：
@@ -71,14 +71,12 @@ class ArmManager:
                 if verbose:
                     print(f"[ArmManager] 初始化 {side} 臂 ...")
                 self.arms[side] = T701HT(CONFIG[side])
-            except Exception as exc:
-                self.errors[side] = exc
-                print(f"[ArmManager] {side} 臂初始化失败: {exc}")
-
-        if self.errors:
-            errors = dict(self.errors)
-            self.close()
-            raise RuntimeError(f"所选机械臂未全部就绪 / Arm initialization failed: {errors}")
+            except BaseException as exc:
+                # 构造尚未完成，with 不会调用 __exit__。
+                self._close_after_error()
+                if not isinstance(exc, Exception):
+                    raise
+                raise RuntimeError(f"{side} 臂初始化失败，取消启动：{exc}") from exc
 
     # ------------------------------------------------------------ 访问实例
     @property
@@ -150,14 +148,21 @@ class ArmManager:
     # ------------------------------------------------------------ 常用动作
     def move_to(self, left_target, speed=0.5, tol=0.17, timeout=20.0):
         """所有臂移动到指定左臂姿态（右臂按 MIRROR 镜像），等全部到位。"""
+        if not self.arms:
+            raise RuntimeError("调度器已关闭，无法执行运动")
         targets = {s: (left_target if s == "left" else mirror_pose(left_target))
                    for s in self.sides}
         results = self.run({s: (lambda a, t=targets[s]: a.Joint_Pos_Vel(
                     t, [speed] * a.motor_count, a.max_torque, True, tol, timeout))
                  for s in self.sides})
-        for side, result in results.items():
+        failures = []
+        for side in targets:
+            result = results.get(side)
             if result is not True:
-                raise RuntimeError(f"{side}: 未到达目标 / Motion failed: {result}")
+                reason = "指令被拒绝或到位超时" if result is False else result
+                failures.append(f"{side} 臂未到位（{reason if reason is not None else '无结果'}）")
+        if failures:
+            raise RuntimeError("，".join(failures))
         return results
 
     def go_home(self, **kw):
@@ -170,10 +175,14 @@ class ArmManager:
 
     def prepare(self, **kw):
         """标准启动流程：先回零位，再到初始位置。"""
-        print("回到零位 ...")
-        self.go_home(**kw)
-        print("移动到初始位置 ...")
-        self.go_init(**kw)
+        try:
+            print("回到零位 ...")
+            self.go_home(**kw)
+            print("移动到初始位置 ...")
+            self.go_init(**kw)
+        except BaseException:
+            self._close_after_error()
+            raise
         print("准备完成")
 
     def finish(self, **kw):
@@ -181,8 +190,9 @@ class ArmManager:
         try:
             print("回到零位 ...")
             self.go_home(**kw)
-        except Exception as exc:
-            print(f"回零失败: {exc}")
+        except BaseException:
+            self._close_after_error()
+            raise
         self._brake()
 
     # ------------------------------------------------------------ 生命周期
@@ -199,25 +209,36 @@ class ArmManager:
         print("=" * 56)
 
     def _brake(self):
-        for side, result in self.run("set_brake").items():
-            if isinstance(result, Exception):
-                raise RuntimeError(f"{side}: 制动失败 / Brake failed") from result
+        results = self.run("set_brake")
+        failures = []
+        for side in self.sides:
+            # 驱动正常返回 None，并不提供机械臂已静止的确认。
+            result = results.get(side, "无结果")
+            if result is not None and result is not True:
+                failures.append(f"{side} 臂制动失败（{result}）")
+        if failures:
+            raise RuntimeError("，".join(failures))
 
     def close(self):
-        """制动所有电机后释放引用"""
-        self._brake()
-        self.arms.clear()
-        self.errors.clear()
+        """尝试制动所有已创建的臂，失败时也释放引用。"""
+        try:
+            self._brake()
+        finally:
+            self.arms.clear()
+            self.errors.clear()
+
+    def _close_after_error(self):
+        """保留原始异常，同时报告清理阶段的制动错误。"""
+        try:
+            self.close()
+        except Exception as error:
+            print(f"[ArmManager] 退出时制动失败：{error}", flush=True)
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        self.close()
-
-
-def select_mode():
-    choice = input("选择臂 / Select arm (1 左 left, 2 右 right, 3 双臂 both): ").strip()
-    if choice not in ("1", "2", "3"):
-        raise SystemExit("无效输入 / Invalid choice")
-    return {"1": "left", "2": "right", "3": "both"}[choice]
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.close()
+        else:
+            self._close_after_error()
