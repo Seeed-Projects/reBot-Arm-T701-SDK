@@ -18,60 +18,6 @@ except ImportError as e:
     print("安装方法: pip install hightorque_robot-*.whl")
     sys.exit(1)
 
-
-def wait_for_joint_feedback(arms, timeout=1.0, *, motion_deadline=None, for_zero=False):
-    """等待每个关节至少更新一次。置零时还要等已配置的夹爪。"""
-    feedback_deadline = time.monotonic() + timeout
-    deadline = feedback_deadline if motion_deadline is None else min(feedback_deadline, motion_deadline)
-    previous = {}
-    while True:
-        positions, pending = {}, []
-        for side, arm in arms.items():
-            positions[side] = []
-            states = arm._zero_motor_states(side) if for_zero else arm.get_current_state()
-            expected = arm.total_motor_count if for_zero else arm.motor_count
-            if len(states) != expected:
-                raise RuntimeError(f"{side} 电机反馈数量不匹配")
-            for i, state in enumerate(states):
-                joint = f"{side} J{i+1}" if i < arm.motor_count else f"{side} 夹爪"
-                if state is None:
-                    raise RuntimeError(f"{joint} 无法读取电机状态")
-                if state.fault:
-                    raise RuntimeError(f"{joint} 电机故障码 {state.fault}，位置 {state.position}")
-                if not np.isfinite(state.position):
-                    raise RuntimeError(f"{joint} 位置反馈无效 {state.position}")
-                # 保存计数值，各关节可以在不同轮次收到首帧。
-                initial_num = previous.setdefault((side, i), state.num)
-                if state.num == initial_num or state.position == 999:
-                    pending.append(f"{joint} (num={state.num}, pos={state.position})")
-                positions[side].append(state.position)
-        if not pending:
-            return positions
-        if time.monotonic() >= deadline:
-            if deadline < feedback_deadline:
-                return None  # 到位时间先用尽，不能据此判定通信超时。
-            label = "置零反馈超时" if for_zero else "关节反馈超时"
-            raise TimeoutError(label + "：" + "，".join(pending))
-        for arm in arms.values():
-            arm.send_get_motor_state_cmd()
-        time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
-
-
-def wait_for_targets(arms, targets, tolerance, timeout):
-    """同时检查所有臂，任一电机故障时无需等待另一臂到位。"""
-    deadline = time.monotonic() + timeout
-    reached = {side: False for side in arms}
-    while time.monotonic() < deadline:
-        positions = wait_for_joint_feedback(arms, motion_deadline=deadline)
-        if positions is None:
-            break
-        for side, q in positions.items():
-            reached[side] = bool(np.all(np.abs(np.asarray(q) - targets[side]) <= tolerance))
-        if all(reached.values()):
-            break
-    return reached
-
-
 #######################
 #T701-HT 机械臂控制类
 #######################
@@ -315,25 +261,23 @@ class T701HT(Robot):  # 继承自htr.Robot
                   f"Model={state.model}, "
                   f"Name={state.name}")
 
-    def _zero_motor_states(self, side):
-        """按配置读取全部电机，不能跳过已安装但离线的夹爪。"""
-        states = []
+    def check_zero_ready(self):
+        """只检查配置中的全部电机，供双臂写入前统一预检。"""
         offline_motors = []
-        for i, motor in enumerate(self._configured_motors):
+        for motor in self._configured_motors:
             state = motor.get_motor_state()
             if state is None or state.fw_version.data32 == 0:
-                offline_motors.append(f"J{i+1}" if i < self.motor_count else "夹爪")
-            states.append(state)
+                offline_motors.append(
+                    state.name if state is not None else f'ID={motor.get_id()}'
+                )
+            elif state.fault or not np.isfinite(state.position):
+                raise RuntimeError(f'{state.name} 电机故障或位置反馈无效，取消置零')
         if offline_motors:
-            message = f"{side} 未连接的电机：{'、'.join(offline_motors)}"
-            if "夹爪" in offline_motors:
-                message += "。若实机未安装夹爪，请在 YAML 设置 robot.gripper_installed: false 后重新启动。"
-            raise RuntimeError(message)
-        return states
-
-    def check_zero_ready(self):
-        """所有配置电机均收到有效的新反馈后，才允许置零。"""
-        wait_for_joint_feedback({"本臂": self}, for_zero=True)
+            raise RuntimeError(
+                f'配置中存在未连接的电机 {offline_motors}，已取消置零。'
+                '若实机未安装夹爪，请在 YAML 设置 '
+                'robot.gripper_installed: false 后重新启动。'
+            )
 
     def set_reset_zero(self):
         """写入前再次检查，单独调用也不能跳过预检。"""
@@ -956,14 +900,32 @@ class T701HT(Robot):  # 继承自htr.Robot
     # 位置检查辅助方法
     #######################
     def check_position_reached(self, target_positions, tolerance=0.1):
-        """使用新反馈检查关节位置是否到达。"""
-        q = wait_for_joint_feedback({"本臂": self})["本臂"]
-        errors = np.abs(np.asarray(q) - target_positions)
-        return bool(np.all(errors <= tolerance)), errors.tolist()
+        """检查前关节位置是否到达"""
+        all_reached = True
+        position_errors = []
+        
+        self.send_get_motor_state_cmd()
+        self.send()
+        for i in range(self.motor_count):
+            state = self.Motors[i].get_motor_state()
+            if state is None or state.fault or not np.isfinite(state.position):
+                raise RuntimeError(f"J{i+1} 电机故障或位置反馈无效，无法确认到位")
+            error = abs(state.position - target_positions[i])
+            position_errors.append(error)
+            if error > tolerance:
+                all_reached = False
+        
+        return all_reached, position_errors
     
     def wait_for_position(self, target_positions, tolerance=0.01, timeout=15.0):
         """等待位置到达"""
-        return wait_for_targets({"本臂": self}, {"本臂": target_positions}, tolerance, timeout)["本臂"]
+        start_time = time.time()
+        while (time.time() - start_time) < timeout:
+            reached, _ = self.check_position_reached(target_positions, tolerance)
+            if reached:
+                return True
+            time.sleep(0.02)
+        return False
 
     #######################
     # 运动学方法

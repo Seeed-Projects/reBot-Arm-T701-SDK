@@ -29,7 +29,7 @@
 import os
 import threading
 
-from .t701_ht import T701HT, wait_for_joint_feedback, wait_for_targets
+from .t701_ht import T701HT
 
 # ---------------------------------------------------------------- 配置路径
 _PARAM_DIR = os.path.normpath(
@@ -146,36 +146,24 @@ class ArmManager:
         return results
 
     # ------------------------------------------------------------ 常用动作
-    def set_reset_zero(self):
-        """所有选中臂统一预检通过后，才并行写入零点。"""
-        if not self.arms:
-            raise RuntimeError("调度器已关闭，无法执行置零")
-        try:
-            wait_for_joint_feedback(self.arms, for_zero=True)
-        except (RuntimeError, TimeoutError) as error:
-            raise RuntimeError(f"预检失败，全部取消置零：{error}") from error
-        return self.run("motor_zero_pos_reset")
-
     def move_to(self, left_target, speed=0.5, tol=0.17, timeout=20.0):
         """所有臂移动到指定左臂姿态（右臂按 MIRROR 镜像），等全部到位。"""
         if not self.arms:
             raise RuntimeError("调度器已关闭，无法执行运动")
         targets = {s: (left_target if s == "left" else mirror_pose(left_target))
                    for s in self.sides}
-        # 等两侧反馈齐全再并行下发，随后统一检查到位和故障。
-        wait_for_joint_feedback(self.arms)
         results = self.run({s: (lambda a, t=targets[s]: a.Joint_Pos_Vel(
-                    t, [speed] * a.motor_count, a.max_torque, iswait=False))
+                    t, [speed] * a.motor_count, a.max_torque, True, tol, timeout))
                  for s in self.sides})
-        failures = [f"{side} 臂指令发送失败（{results.get(side, '无结果')}）"
-                    for side in targets if results.get(side) is not True]
+        failures = []
+        for side in targets:
+            result = results.get(side)
+            if result is not True:
+                reason = "指令被拒绝或到位超时" if result is False else result
+                failures.append(f"{side} 臂未到位（{reason if reason is not None else '无结果'}）")
         if failures:
             raise RuntimeError("，".join(failures))
-        reached = wait_for_targets(self.arms, targets, tol, timeout)
-        pending = [side for side, ok in reached.items() if not ok]
-        if pending:
-            raise RuntimeError(f"{'、'.join(pending)} 臂到位超时")
-        return reached
+        return results
 
     def go_home(self, **kw):
         """所有臂回到零位。"""
