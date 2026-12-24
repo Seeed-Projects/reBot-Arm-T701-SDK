@@ -270,7 +270,7 @@ class T701HT(Robot):  # 继承自htr.Robot
                 offline_motors.append(
                     state.name if state is not None else f'ID={motor.get_id()}'
                 )
-            elif state.fault or not np.isfinite(state.position) or state.position == 999:
+            elif state.fault or not np.isfinite(state.position):
                 raise RuntimeError(f'{state.name} 电机故障或位置反馈无效，取消置零')
         if offline_motors:
             raise RuntimeError(
@@ -908,8 +908,7 @@ class T701HT(Robot):  # 继承自htr.Robot
         self.send()
         for i in range(self.motor_count):
             state = self.Motors[i].get_motor_state()
-            if (state is None or state.fault or not np.isfinite(state.position)
-                    or state.position == 999):
+            if state is None or state.fault or not np.isfinite(state.position):
                 raise RuntimeError(f"J{i+1} 电机故障或位置反馈无效，无法确认到位")
             error = abs(state.position - target_positions[i])
             position_errors.append(error)
